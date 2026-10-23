@@ -13,6 +13,7 @@
 
 #include "wifi.h"
 #include "settings.h"
+#include "display.h"
 
 static const char *TAG = "wifi";
 
@@ -31,7 +32,14 @@ static esp_netif_t *s_sta_netif = NULL;
 static esp_netif_t *s_ap_netif = NULL;
 static bool s_wifi_initialized = false;
 static bool s_sta_connected = false;
-static bool s_bssid_set = false;
+// True while an async WiFi scan is in flight. The STA_DISCONNECTED handler
+// skips auto-reconnect for the duration so esp_wifi_connect() does not race
+// the scan (ESP_ERR_WIFI_STATE). Cross-task with httpd, hence volatile.
+static volatile bool s_scan_in_progress = false;
+static wifi_ap_record_t *s_scan_cache = NULL;
+static uint16_t s_scan_cache_count = 0;
+static volatile bool s_scan_complete = false;
+static portMUX_TYPE s_scan_mux = portMUX_INITIALIZER_UNLOCKED;
 static esp_timer_handle_t s_retry_timer = NULL;
 
 // Saved AP config from init, used to re-enable AP without duplication
@@ -56,7 +64,7 @@ void wifi_set_hostname(const char *device_name) {
 }
 
 static void retry_timer_callback(void *arg) {
-  if (!s_sta_connected) {
+  if (!s_sta_connected && !s_scan_in_progress) {
     ESP_LOGI(TAG, "Retry timer fired, reconnecting (attempt %d)...",
              s_retry_num + 1);
     esp_wifi_connect();
@@ -86,6 +94,18 @@ static void enable_ap_mode(void) {
     }
     esp_wifi_set_mode(WIFI_MODE_APSTA);
     esp_wifi_set_config(WIFI_IF_AP, &s_ap_config);
+    esp_wifi_set_ps(WIFI_PS_NONE);
+  }
+}
+
+// Read the current STA SSID from the running config, for the display's WiFi
+// status line (connecting / connected). Empty if no STA config is set.
+static void wifi_get_sta_ssid(char *buf, size_t len) {
+  wifi_config_t cfg;
+  if (esp_wifi_get_config(WIFI_IF_STA, &cfg) == ESP_OK) {
+    strlcpy(buf, (const char *)cfg.sta.ssid, len);
+  } else {
+    buf[0] = '\0';
   }
 }
 
@@ -97,10 +117,27 @@ static void event_handler(void *arg, esp_event_base_t event_base,
     xTaskCreate(scan_and_connect_task, "wifi_scan", 4096, NULL, 3, NULL);
   } else if (event_base == WIFI_EVENT &&
              event_id == WIFI_EVENT_STA_DISCONNECTED) {
+    if (s_scan_in_progress) {
+      // Disconnect while an async scan is in flight. Skip auto-reconnect so
+      // esp_wifi_connect() does not race the scan (ESP_ERR_WIFI_STATE);
+      // WIFI_EVENT_SCAN_DONE reconnects afterward if STA credentials exist.
+      s_sta_connected = false;
+      ESP_LOGI(TAG, "Disconnected during WiFi scan, skipping auto-reconnect");
+      return;
+    }
     s_sta_connected = false;
     wifi_event_sta_disconnected_t *disconnected =
         (wifi_event_sta_disconnected_t *)event_data;
     ESP_LOGI(TAG, "Disconnected from AP, reason: %d", disconnected->reason);
+
+    char conn_ssid[33];
+    wifi_get_sta_ssid(conn_ssid, sizeof(conn_ssid));
+    if (!conn_ssid[0]) {
+      // No credentials (setup AP only) — stay quiet; SoftAP remains up.
+      display_set_wifi_status(DISPLAY_WIFI_CONFIG,
+                              (const char *)s_ap_config.ap.ssid);
+      return;
+    }
 
     s_retry_num++;
 
@@ -108,6 +145,7 @@ static void event_handler(void *arg, esp_event_base_t event_base,
       // Fast retries — reconnect immediately
       ESP_LOGI(TAG, "Retrying connection (%d/%d)...", s_retry_num,
                AP_REENABLE_THRESHOLD);
+      display_set_wifi_status(DISPLAY_WIFI_CONNECTING, conn_ssid);
       esp_wifi_connect();
     } else {
       if (s_retry_num == AP_REENABLE_THRESHOLD) {
@@ -118,6 +156,10 @@ static void event_handler(void *arg, esp_event_base_t event_base,
                  AP_REENABLE_THRESHOLD);
         enable_ap_mode();
       }
+      // AP is up for reconfiguration while we keep retrying with backoff —
+      // show the config SSID so the user can re-provision.
+      display_set_wifi_status(DISPLAY_WIFI_CONFIG,
+                              (const char *)s_ap_config.ap.ssid);
       // Delayed retries with backoff
       schedule_retry();
     }
@@ -128,25 +170,78 @@ static void event_handler(void *arg, esp_event_base_t event_base,
     s_sta_connected = true;
     xEventGroupSetBits(s_wifi_event_group, WIFI_CONNECTED_BIT);
 
+    // Update the boot/standby screen: connected SSID on the status line and
+    // the assigned IP at the top-right.
+    char ip_str[16];
+    snprintf(ip_str, sizeof(ip_str), IPSTR, IP2STR(&event->ip_info.ip));
+    display_set_wifi_ip(ip_str);
+    char conn_ssid[33];
+    wifi_get_sta_ssid(conn_ssid, sizeof(conn_ssid));
+    display_set_wifi_status(DISPLAY_WIFI_CONNECTED,
+                            conn_ssid[0] ? conn_ssid : NULL);
+
     // Disable AP mode when STA connects
     wifi_mode_t mode;
     if (esp_wifi_get_mode(&mode) == ESP_OK && mode == WIFI_MODE_APSTA) {
       ESP_LOGI(TAG, "STA connected, disabling AP mode");
       esp_wifi_set_mode(WIFI_MODE_STA);
+      esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
     }
   } else if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_AP_START) {
     ESP_LOGI(TAG, "AP started");
+  } else if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_SCAN_DONE) {
+    if (!s_scan_in_progress) {
+      return;
+    }
+    uint16_t number = 0;
+    wifi_ap_record_t *aps = NULL;
+    if (esp_wifi_scan_get_ap_num(&number) == ESP_OK && number > 0) {
+      aps = malloc(sizeof(wifi_ap_record_t) * number);
+      if (aps) {
+        if (esp_wifi_scan_get_ap_records(&number, aps) != ESP_OK) {
+          free(aps);
+          aps = NULL;
+          number = 0;
+        }
+      } else {
+        number = 0;
+        esp_wifi_scan_get_ap_records(&number, NULL);
+      }
+    }
+    portENTER_CRITICAL(&s_scan_mux);
+    wifi_ap_record_t *old_cache = s_scan_cache;
+    s_scan_cache = aps;
+    s_scan_cache_count = aps ? number : 0;
+    s_scan_complete = true;
+    s_scan_in_progress = false;
+    portEXIT_CRITICAL(&s_scan_mux);
+    free(old_cache);
+    ESP_LOGI(TAG, "WiFi scan done: %u APs", (unsigned)(aps ? number : 0));
+    // SoftAP clients may have dropped during the scan; STA may have too.
+    if (!s_sta_connected) {
+      char ssid[33] = {0};
+      wifi_get_sta_ssid(ssid, sizeof(ssid));
+      if (ssid[0]) {
+        esp_wifi_connect();
+      }
+    }
   }
 }
 
 // One-shot task: scan for best AP then connect — runs outside the event loop
 // to avoid overflowing the sys_evt stack.
 static void scan_and_connect_task(void *arg) {
+  (void)arg;
   wifi_config_t cfg;
-  if (esp_wifi_get_config(WIFI_IF_STA, &cfg) == ESP_OK &&
-      strlen((char *)cfg.sta.ssid) > 0) {
-    wifi_select_best_ap((char *)cfg.sta.ssid);
+  if (esp_wifi_get_config(WIFI_IF_STA, &cfg) != ESP_OK ||
+      strlen((char *)cfg.sta.ssid) == 0) {
+    // SoftAP provisioning — do not call esp_wifi_connect() with an empty
+    // SSID; it races STA state and makes WebUI scans fail with WIFI_STATE.
+    ESP_LOGI(TAG, "No STA credentials — SoftAP provisioning only");
+    vTaskDelete(NULL);
+    return;
   }
+  wifi_select_best_ap((char *)cfg.sta.ssid);
   esp_wifi_connect();
   vTaskDelete(NULL);
 }
@@ -240,7 +335,6 @@ static void wifi_select_best_ap(const char *ssid) {
   memcpy(sta_cfg.sta.bssid, ap_list[best_idx].bssid, 6);
   sta_cfg.sta.bssid_set = true;
   esp_wifi_set_config(WIFI_IF_STA, &sta_cfg);
-  s_bssid_set = true;
 
   free(ap_list);
 }
@@ -314,23 +408,39 @@ void wifi_init_apsta(const char *ap_ssid, const char *ap_password) {
           sizeof(sta_config.sta.password));
   sta_config.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
 
-  // Configure AP and save for later re-enable
-  const char *default_ssid = ap_ssid ? ap_ssid : CONFIG_DEFAULT_AP_SSID;
+  // Configure AP and save for later re-enable. The AP SSID is derived from
+  // the device model ("<MODEL>-Setup") so each product broadcasts its own
+  // setup network; an explicit ap_ssid argument overrides it (used by tests
+  // or a caller that wants a fixed SSID). Compose into a buffer sized to the
+  // 32-byte SSID limit; a model longer than 25 chars is truncated by snprintf.
+  char model_ssid[33];
+  const char *default_ssid;
+  if (ap_ssid) {
+    default_ssid = ap_ssid;
+  } else {
+#ifdef CONFIG_PRODUCT_GENERIC
+    snprintf(model_ssid, sizeof(model_ssid), "%s", CONFIG_DEFAULT_AP_SSID);
+#else
+    snprintf(model_ssid, sizeof(model_ssid), "%.25s-Setup",
+             CONFIG_DEVICE_MODEL);
+#endif
+    default_ssid = model_ssid;
+  }
   const char *default_password =
       ap_password ? ap_password : CONFIG_DEFAULT_AP_PASSWORD;
 
   memset(&s_ap_config, 0, sizeof(s_ap_config));
-  strncpy((char *)s_ap_config.ap.ssid, default_ssid,
-          sizeof(s_ap_config.ap.ssid) - 1);
-  s_ap_config.ap.ssid_len = strlen(default_ssid);
+  strlcpy((char *)s_ap_config.ap.ssid, default_ssid,
+          sizeof(s_ap_config.ap.ssid));
+  s_ap_config.ap.ssid_len = strlen((const char *)s_ap_config.ap.ssid);
   s_ap_config.ap.channel = 1;
   s_ap_config.ap.max_connection = 4;
 
   if (strlen(default_password) == 0) {
     s_ap_config.ap.authmode = WIFI_AUTH_OPEN;
   } else {
-    strncpy((char *)s_ap_config.ap.password, default_password,
-            sizeof(s_ap_config.ap.password) - 1);
+    strlcpy((char *)s_ap_config.ap.password, default_password,
+            sizeof(s_ap_config.ap.password));
     s_ap_config.ap.authmode = WIFI_AUTH_WPA2_PSK;
   }
 
@@ -340,10 +450,23 @@ void wifi_init_apsta(const char *ap_ssid, const char *ap_password) {
   ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &sta_config));
   ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &s_ap_config));
   ESP_ERROR_CHECK(esp_wifi_start());
+  // SoftAP + modem sleep drops TCP mid-request (httpd errno 104). Keep the
+  // radio awake while the setup AP is up.
+  ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_NONE));
 
   ESP_LOGI(TAG, "AP+STA mode started: AP SSID=%s", default_ssid);
   if (has_credentials) {
     ESP_LOGI(TAG, "Connecting to WiFi: %s", ssid);
+  }
+
+  // Reflect the initial WiFi state on the boot/standby screen: connecting if
+  // we have saved credentials, otherwise the AP is up for provisioning (show
+  // its SSID so the user knows what to join).
+  if (has_credentials) {
+    display_set_wifi_status(DISPLAY_WIFI_CONNECTING, ssid);
+  } else {
+    display_set_wifi_status(DISPLAY_WIFI_CONFIG,
+                            (const char *)s_ap_config.ap.ssid);
   }
 }
 
@@ -391,25 +514,88 @@ esp_err_t wifi_get_ip_str(char *ip_str, size_t len) {
   return err;
 }
 
-esp_err_t wifi_scan(wifi_ap_record_t **ap_list, uint16_t *ap_count) {
-  if (!ap_list || !ap_count) {
+esp_err_t wifi_get_ap_ip_str(char *ip_str, size_t len) {
+  if (!s_ap_netif || !ip_str || len == 0) {
     return ESP_ERR_INVALID_ARG;
   }
 
-  // Stop any pending retry and disconnect cleanly
-  esp_timer_stop(s_retry_timer);
-  esp_wifi_disconnect();
-  vTaskDelay(pdMS_TO_TICKS(100));
+  esp_netif_ip_info_t ip_info;
+  esp_err_t err = esp_netif_get_ip_info(s_ap_netif, &ip_info);
+  if (err == ESP_OK) {
+    snprintf(ip_str, len, IPSTR, IP2STR(&ip_info.ip));
+  }
+  return err;
+}
 
-  // Clear BSSID lock so next connect can use a fresh scan result
-  if (s_bssid_set) {
-    wifi_config_t sta_cfg;
-    if (esp_wifi_get_config(WIFI_IF_STA, &sta_cfg) == ESP_OK) {
-      memset(sta_cfg.sta.bssid, 0, sizeof(sta_cfg.sta.bssid));
-      sta_cfg.sta.bssid_set = false;
-      esp_wifi_set_config(WIFI_IF_STA, &sta_cfg);
+esp_err_t wifi_scan_poll(bool refresh, bool *scanning,
+                         wifi_ap_record_t **ap_list, uint16_t *ap_count) {
+  if (!scanning || !ap_list || !ap_count) {
+    return ESP_ERR_INVALID_ARG;
+  }
+  *scanning = false;
+  *ap_list = NULL;
+  *ap_count = 0;
+
+  if (refresh && !s_scan_in_progress) {
+    portENTER_CRITICAL(&s_scan_mux);
+    wifi_ap_record_t *old_cache = s_scan_cache;
+    s_scan_cache = NULL;
+    s_scan_cache_count = 0;
+    s_scan_complete = false;
+    portEXIT_CRITICAL(&s_scan_mux);
+    free(old_cache);
+  }
+
+  if (s_scan_in_progress) {
+    *scanning = true;
+    return ESP_OK;
+  }
+
+  portENTER_CRITICAL(&s_scan_mux);
+  bool ready = s_scan_complete;
+  wifi_ap_record_t *cache = s_scan_cache;
+  uint16_t cache_count = s_scan_cache_count;
+  portEXIT_CRITICAL(&s_scan_mux);
+
+  if (ready) {
+    // Return a copy so SoftAP clients can reconnect and re-fetch without
+    // starting another scan that would drop them again.
+    if (cache_count > 0 && cache) {
+      wifi_ap_record_t *copy = malloc(sizeof(wifi_ap_record_t) * cache_count);
+      if (!copy) {
+        return ESP_ERR_NO_MEM;
+      }
+      // The scan event can replace the cache on the other core. Allocate
+      // outside the critical section, then copy only while its identity is
+      // still protected by the same lock used by the event handler.
+      portENTER_CRITICAL(&s_scan_mux);
+      bool current = s_scan_complete && s_scan_cache == cache &&
+                     s_scan_cache_count == cache_count;
+      if (current) {
+        memcpy(copy, s_scan_cache, sizeof(wifi_ap_record_t) * cache_count);
+      }
+      portEXIT_CRITICAL(&s_scan_mux);
+      if (!current) {
+        free(copy);
+        *scanning = true;
+        return ESP_OK;
+      }
+      *ap_list = copy;
+      *ap_count = cache_count;
     }
-    s_bssid_set = false;
+    return ESP_OK;
+  }
+
+  // Idle — kick off a non-blocking scan. SoftAP clients will briefly drop
+  // while the radio hops channels; the WebUI polls until results are ready.
+  esp_timer_stop(s_retry_timer);
+  s_scan_in_progress = true;
+  wifi_config_t sta_cfg;
+  if (esp_wifi_get_config(WIFI_IF_STA, &sta_cfg) == ESP_OK &&
+      sta_cfg.sta.bssid_set) {
+    memset(sta_cfg.sta.bssid, 0, sizeof(sta_cfg.sta.bssid));
+    sta_cfg.sta.bssid_set = false;
+    esp_wifi_set_config(WIFI_IF_STA, &sta_cfg);
   }
 
   wifi_scan_config_t scan_config = {
@@ -417,49 +603,34 @@ esp_err_t wifi_scan(wifi_ap_record_t **ap_list, uint16_t *ap_count) {
       .bssid = NULL,
       .channel = 0,
       .show_hidden = true,
+      .scan_type = WIFI_SCAN_TYPE_ACTIVE,
+      .scan_time = {.active = {.min = 0, .max = 0}},
   };
-
-  esp_err_t err = esp_wifi_scan_start(&scan_config, true);
+  esp_err_t err = esp_wifi_scan_start(&scan_config, false);
   if (err != ESP_OK) {
-    ESP_LOGE(TAG, "WiFi scan failed: %s", esp_err_to_name(err));
+    ESP_LOGE(TAG, "WiFi scan start failed: %s", esp_err_to_name(err));
+    s_scan_in_progress = false;
     return err;
   }
-
-  uint16_t number = 0;
-  err = esp_wifi_scan_get_ap_num(&number);
-  if (err != ESP_OK) {
-    ESP_LOGE(TAG, "Failed to get AP count: %s", esp_err_to_name(err));
-    return err;
-  }
-
-  if (number == 0) {
-    *ap_list = NULL;
-    *ap_count = 0;
-    return ESP_OK;
-  }
-
-  wifi_ap_record_t *aps = malloc(sizeof(wifi_ap_record_t) * number);
-  if (!aps) {
-    return ESP_ERR_NO_MEM;
-  }
-
-  err = esp_wifi_scan_get_ap_records(&number, aps);
-  if (err != ESP_OK) {
-    ESP_LOGE(TAG, "Failed to get AP records: %s", esp_err_to_name(err));
-    free(aps);
-    return err;
-  }
-
-  *ap_list = aps;
-  *ap_count = number;
+  ESP_LOGI(TAG, "WiFi scan started (async)");
+  *scanning = true;
   return ESP_OK;
 }
 
 void wifi_stop(void) {
   if (s_wifi_initialized) {
     esp_timer_stop(s_retry_timer);
+    esp_wifi_scan_stop();
     esp_wifi_stop();
     esp_wifi_deinit();
+    portENTER_CRITICAL(&s_scan_mux);
+    wifi_ap_record_t *old_cache = s_scan_cache;
+    s_scan_cache = NULL;
+    s_scan_cache_count = 0;
+    s_scan_complete = false;
+    s_scan_in_progress = false;
+    portEXIT_CRITICAL(&s_scan_mux);
+    free(old_cache);
     s_wifi_initialized = false;
     s_sta_connected = false;
     s_retry_num = 0;
