@@ -248,12 +248,6 @@ static display_input_mode_t mode_to_display(uint8_t m) {
 }
 
 static esp_err_t send_frame(uint8_t control, const uint8_t *data, uint8_t len) {
-  if (len > 3 && control != BP1048_CMD_MEDIA) {
-    /* media requests use 1 data byte; writes use ≤3 */
-  }
-  if (len > BP1048_BUF_LEN) {
-    return ESP_FAIL;
-  }
   uint8_t frame[8];
   if (len > 3) {
     return ESP_FAIL;
