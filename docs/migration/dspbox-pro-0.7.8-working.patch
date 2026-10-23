@@ -1,0 +1,448 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 3ec52df..8cb3b04 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -302,3 +302,11 @@ tiny feature increments.
+   (new from right, old to left). Dismiss reverses the push that opened the page
+   (mode returns right, volume returns left).
+ 
++## 0.7.8 — Mode-switch volume protection
++
++- WebUI General → Volume: set a protection ceiling (1–100%, default 100 =
++  unlimited). Persisted in NVS (`vol_protect`).
++- On BP1048 input-mode changes (and when restoring / applying AirPlay volume
++  after a mode switch), SoC volume above the ceiling is pulled down so a loud
++  prior source cannot blast through.
++
+diff --git a/data/www/index.html b/data/www/index.html
+index 259d2c1..5456979 100644
+--- a/data/www/index.html
++++ b/data/www/index.html
+@@ -134,10 +134,22 @@
+ <span id='led-pct'>50%</span></div></div>
+ <button class='btn btn-secondary' onclick='saveBrightness()' data-i18n='btn_save_brightness'>Save Brightness</button>
+ <div id='brightness-msg'></div>
+-<div id='chan-group'>
+-<div class='form-group' style='margin-top:18px'><label class='label' for='chan-mode' data-i18n='lbl_channel'>Output Channel</label>
+-<select class='select' id='chan-mode' onchange='saveChannel()'>
+-<option value='0' data-i18n='chan_stereo'>Stereo</option>
++</div>
++<div class='card'>
++<h2 data-i18n='card_volume'>Volume</h2>
++<div class='form-group'><label class='label' for='vol-protect' data-i18n='lbl_vol_protect'>Volume Protection</label>
++<div class='slider-row'><input type='range' id='vol-protect' min='1' max='100' value='100' oninput='document.getElementById("vol-protect-pct").textContent=this.value+"%"'>
++<span id='vol-protect-pct'>100%</span></div>
++<p class='hint' data-i18n='hint_vol_protect'>When switching input modes, volume above this level is capped to avoid sudden loud playback.</p></div>
++<button class='btn btn-secondary' onclick='saveVolProtect()' data-i18n='btn_save_vol_protect'>Save Volume Protection</button>
++<div id='vol-protect-msg'></div>
++</div>
++<div class='card'>
++<h2 data-i18n='card_settings_more'>Display Settings</h2>
++<div id='chan-group' style='display:none'>
++<div class='form-group'><label class='label' for='chan-mode' data-i18n='lbl_channel'>Output Channel</label>
++<select class='select' id='chan-mode'>
++<option value='0' selected data-i18n='chan_stereo'>Stereo</option>
+ <option value='1' data-i18n='chan_left'>Left only</option>
+ <option value='2' data-i18n='chan_right'>Right only</option>
+ <option value='3' data-i18n='chan_mono'>Mono (L+R)</option>
+@@ -152,7 +164,7 @@
+ <div id='dual-msg'></div></div>
+ <div id='eq-link' style='display:none;margin-top:18px'>
+ <a href='/eq' class='btn btn-secondary' data-i18n='btn_eq_settings'>EQ Settings</a></div>
+-<div id='display-sleep-group' style='margin-top:18px'>
++<div id='display-sleep-group'>
+ <div class='form-group'><label class='label' for='display-sleep-standby' data-i18n='lbl_display_sleep_standby'>Standby Sleep</label>
+ <select class='select' id='display-sleep-standby' onchange='saveDisplaySleep()'>
+ <option value='-1' data-i18n='sleep_never'>Never</option>
+@@ -285,6 +297,19 @@ async function saveBrightness(){
+   try{var r=await fetch('/api/led/brightness',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({brightness:v})});
+     var d=await r.json();if(d.success){msg('brightness-msg',t('msg_saved'),'ok');}else{msg('brightness-msg',d.error,'err');}}
+   catch(e){msg('brightness-msg',t('msg_error'),'err');}}
++async function loadVolProtect(){
++  try{var r=await fetch('/api/audio/volume_protection');var d=await r.json();
++    if(d.success){var s=document.getElementById('vol-protect');s.value=d.percent;
++      document.getElementById('vol-protect-pct').textContent=d.percent+'%';}}
++  catch(e){console.warn('Could not load volume protection',e);}}
++async function saveVolProtect(){
++  var v=Number.parseInt(document.getElementById('vol-protect').value,10);
++  try{var r=await fetch('/api/audio/volume_protection',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({percent:v})});
++    var d=await r.json();if(d.success){msg('vol-protect-msg',t('msg_saved'),'ok');
++      if(typeof d.percent==='number'){document.getElementById('vol-protect').value=d.percent;
++        document.getElementById('vol-protect-pct').textContent=d.percent+'%';}}
++    else{msg('vol-protect-msg',d.error,'err');}}
++  catch(e){msg('vol-protect-msg',t('msg_error'),'err');}}
+ async function loadDisplaySleep(){
+   try{var r=await fetch('/api/display/sleep');var d=await r.json();
+     if(d.success){
+@@ -339,8 +364,9 @@ var dualMode=0;
+ var chanLocked=false;
+ var DUAL_WARN={0:'confirm_dual_21',1:'confirm_dual_biamp'};
+ function applyAmpLayout(){
+-  document.getElementById('chan-group').style.display=
+-    (chanLocked||dualDevices>1)?'none':'';
++  /* Output channel UI is hidden on this product — stay stereo. */
++  var g=document.getElementById('chan-group');
++  if(g){g.style.display='none';}
+ }
+ async function saveChannel(){
+   var v=Number.parseInt(document.getElementById('chan-mode').value,10);
+@@ -501,6 +527,7 @@ window.onload=async function(){
+     document.getElementById('ota-btn').disabled=!f;};
+   await loadInfo();
+   await loadBrightness();
++  await loadVolProtect();
+   await loadChannel();
+   await loadDual();
+   await loadDisplaySleep();
+diff --git a/data/www/lang.js b/data/www/lang.js
+index 2d571bd..1f6eb35 100644
+--- a/data/www/lang.js
++++ b/data/www/lang.js
+@@ -41,6 +41,11 @@ var I18N = {
+     btn_save_name: '保存名称',
+     lbl_led_brightness: 'LED 亮度',
+     btn_save_brightness: '保存亮度',
++    card_volume: '音量设置',
++    lbl_vol_protect: '音量保护',
++    hint_vol_protect: '切换输入模式时，若当前音量高于此值会自动限制，避免突然过大声。',
++    btn_save_vol_protect: '保存音量保护',
++    card_settings_more: '显示设置',
+     lbl_channel: '输出声道',
+     chan_stereo: '立体声',
+     chan_left: '仅左声道',
+@@ -227,6 +232,12 @@ var I18N = {
+     btn_save_name: 'Save Name',
+     lbl_led_brightness: 'LED Brightness',
+     btn_save_brightness: 'Save Brightness',
++    card_volume: 'Volume',
++    lbl_vol_protect: 'Volume Protection',
++    hint_vol_protect:
++      'When switching input modes, volume above this level is capped to avoid sudden loud playback.',
++    btn_save_vol_protect: 'Save Volume Protection',
++    card_settings_more: 'Display Settings',
+     lbl_channel: 'Output Channel',
+     chan_stereo: 'Stereo',
+     chan_left: 'Left only',
+diff --git a/main/bt_soc_uart.c b/main/bt_soc_uart.c
+index 96334de..04c0471 100644
+--- a/main/bt_soc_uart.c
++++ b/main/bt_soc_uart.c
+@@ -139,6 +139,8 @@ static void emit_local(rtsp_event_t event, const rtsp_event_data_t *data) {
+ static void boot_prefer_mode(void);
+ static void end_media_session(const char *reason);
+ static void enter_soc_power_off(void);
++static esp_err_t bp1048_set_volume(uint8_t v, bool force);
++static void emit_volume_percent(uint8_t pct);
+ 
+ static uint8_t db_to_bp1048_vol(float db) {
+   if (db <= BP1048_VOL_MIN_DB) {
+@@ -159,6 +161,49 @@ static uint8_t bp1048_vol_to_percent(uint8_t v) {
+   return (uint8_t)((v * 100u + BP1048_VOL_MAX / 2) / BP1048_VOL_MAX);
+ }
+ 
++/** Max BP1048 volume step allowed by the WebUI volume-protection setting. */
++static uint8_t volume_protect_max_step(void) {
++  uint8_t pct = 100;
++  if (settings_get_volume_protection(&pct) != ESP_OK) {
++    pct = 100; // unset = no limit
++  }
++  if (pct < 1) {
++    pct = 1;
++  }
++  if (pct > 100) {
++    pct = 100;
++  }
++  return (uint8_t)((pct * BP1048_VOL_MAX + 50) / 100);
++}
++
++/**
++ * On mode switch, pull volume down if it exceeds the protection ceiling.
++ * Returns the (possibly reduced) step; does not write the SoC by itself.
++ */
++static uint8_t apply_mode_volume_protect(uint8_t v) {
++  uint8_t max_v = volume_protect_max_step();
++  if (v <= max_v) {
++    return v;
++  }
++  ESP_LOGI(TAG, "volume protect on mode switch: %u -> %u/32 (cap)", v, max_v);
++  return max_v;
++}
++
++/** If polled/restored volume is above the cap, write the capped value to SoC. */
++static void enforce_volume_protect(uint8_t *vol_io) {
++  if (!vol_io) {
++    return;
++  }
++  uint8_t capped = apply_mode_volume_protect(*vol_io);
++  if (capped == *vol_io) {
++    return;
++  }
++  if (bp1048_set_volume(capped, true) == ESP_OK) {
++    emit_volume_percent(bp1048_vol_to_percent(capped));
++    *vol_io = capped;
++  }
++}
++
+ static const char *mode_name(uint8_t m) {
+   switch (m) {
+   case BP1048_MODE_AUX:
+@@ -695,7 +740,8 @@ static void pause_airplay_for_yield(void) {
+ static void apply_airplay_volume(void) {
+   float db = BP1048_VOL_MIN_DB;
+   settings_get_volume(&db);
+-  bp1048_set_volume(db_to_bp1048_vol(db), true);
++  uint8_t step = apply_mode_volume_protect(db_to_bp1048_vol(db));
++  bp1048_set_volume(step, true);
+ }
+ 
+ static bool switch_to_spdif(void) {
+@@ -732,6 +778,7 @@ static void restore_saved_state(void) {
+   if (dm != DISPLAY_INPUT_NONE) {
+     display_show_input_mode(dm);
+   }
++  v = apply_mode_volume_protect(v);
+   bp1048_set_volume(v, true);
+ }
+ 
+@@ -928,12 +975,25 @@ static bp1048_state_t poll_status(bp1048_state_t coex, TickType_t *wake_at) {
+     } else {
+       ESP_LOGI(TAG, "mode %u (%s) -> %u (%s)", s_polled_mode,
+                mode_name(s_polled_mode), mode, mode_name(mode));
++      // True when this poll matches a mode we just commanded (AirPlay S/PDIF,
++      // restore, boot prefer). Skip protect here — those paths already apply
++      // a capped volume; a lagging SoC status could otherwise re-raise it.
++      bool commanded =
++          (s_expect_mode != 0xFF && mode == s_expect_mode);
+       s_polled_mode = mode;
+       if (mode == s_expect_mode) {
+         s_expect_mode = 0xFF;
+         s_mode_settle_us = 0;
+       }
+ 
++      // Cap loud levels when the user/SoC changes input.
++      if (!commanded) {
++        enforce_volume_protect(&vol);
++        if (s_have_saved) {
++          s_saved_vol = vol;
++        }
++      }
++
+       // User (or SoC UI) left S/PDIF while AirPlay was driving it — pause
+       // AirPlay and let the display follow the new local mode (e.g. BT).
+       if ((coex == BP1048_SPDIF || coex == BP1048_RESTORE_WAIT) &&
+@@ -1006,10 +1066,14 @@ static void boot_prefer_mode(void) {
+     s_polled_mode = cur;
+     s_polled_vol = vol;
+     ESP_LOGI(TAG, "boot: already in preferred mode %u", want);
++    enforce_volume_protect(&vol);
+   } else if (bp1048_set_mode(want) == ESP_OK) {
+     ESP_LOGI(TAG, "boot: switched to preferred mode %u", want);
+     note_mode_commanded(want);
+     s_polled_mode = want;
++    if (bp1048_read_status(&cur, &vol, NULL) == ESP_OK) {
++      enforce_volume_protect(&vol);
++    }
+   } else {
+     return;
+   }
+diff --git a/main/network/web_server.c b/main/network/web_server.c
+index 950eae1..1627689 100644
+--- a/main/network/web_server.c
++++ b/main/network/web_server.c
+@@ -473,6 +473,76 @@ static esp_err_t led_brightness_post_handler(httpd_req_t *req) {
+   return ESP_OK;
+ }
+ 
++static esp_err_t volume_protection_get_handler(httpd_req_t *req) {
++  uint8_t pct = 100;
++  if (settings_get_volume_protection(&pct) != ESP_OK) {
++    pct = 100;
++  }
++  if (pct < 1) {
++    pct = 1;
++  }
++  if (pct > 100) {
++    pct = 100;
++  }
++  cJSON *json = cJSON_CreateObject();
++  cJSON_AddNumberToObject(json, "percent", pct);
++  cJSON_AddBoolToObject(json, "success", true);
++  char *json_str = cJSON_Print(json);
++  httpd_resp_set_type(req, "application/json");
++  httpd_resp_send(req, json_str, HTTPD_RESP_USE_STRLEN);
++  free(json_str);
++  cJSON_Delete(json);
++  return ESP_OK;
++}
++
++static esp_err_t volume_protection_post_handler(httpd_req_t *req) {
++  char content[64];
++  int ret = httpd_req_recv(req, content, sizeof(content) - 1);
++  if (ret <= 0) {
++    httpd_resp_send_500(req);
++    return ESP_FAIL;
++  }
++  content[ret] = '\0';
++
++  cJSON *json = cJSON_Parse(content);
++  if (!json) {
++    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid JSON");
++    return ESP_FAIL;
++  }
++
++  cJSON *response = cJSON_CreateObject();
++  cJSON *val = cJSON_GetObjectItem(json, "percent");
++  if (val && cJSON_IsNumber(val)) {
++    int p = (int)val->valuedouble;
++    if (p < 1) {
++      p = 1;
++    }
++    if (p > 100) {
++      p = 100;
++    }
++    esp_err_t err = settings_set_volume_protection((uint8_t)p);
++    if (err == ESP_OK) {
++      cJSON_AddBoolToObject(response, "success", true);
++      cJSON_AddNumberToObject(response, "percent", p);
++    } else {
++      cJSON_AddBoolToObject(response, "success", false);
++      cJSON_AddStringToObject(response, "error", esp_err_to_name(err));
++    }
++  } else {
++    cJSON_AddBoolToObject(response, "success", false);
++    cJSON_AddStringToObject(response, "error",
++                            "Expected {\"percent\": 1-100}");
++  }
++
++  char *json_str = cJSON_Print(response);
++  httpd_resp_set_type(req, "application/json");
++  httpd_resp_send(req, json_str, HTTPD_RESP_USE_STRLEN);
++  free(json_str);
++  cJSON_Delete(json);
++  cJSON_Delete(response);
++  return ESP_OK;
++}
++
+ /* Read a whole request body into a NUL-terminated heap buffer. httpd_req_recv()
+  * can return a short read, so keep going until the declared length arrives. */
+ static char *recv_body(httpd_req_t *req, size_t max_len) {
+@@ -1664,6 +1734,7 @@ esp_err_t web_server_start(uint16_t port) {
+   config.max_uri_handlers += 1; // /brand.js
+   config.max_uri_handlers += 1; // /theme.css
+   config.max_uri_handlers += 2; // wifi config GET + system restart GET
++  config.max_uri_handlers += 2; // volume protection get/post
+ #ifdef DAC_HAS_SUB_OFFSET
+   config.max_uri_handlers += 2; // sub level get/post
+ #endif
+@@ -1764,6 +1835,18 @@ esp_err_t web_server_start(uint16_t port) {
+                                              led_brightness_post_handler};
+   httpd_register_uri_handler(s_server, &led_brightness_post_uri);
+ 
++  httpd_uri_t vol_protect_get_uri = {
++      .uri = "/api/audio/volume_protection",
++      .method = HTTP_GET,
++      .handler = volume_protection_get_handler};
++  httpd_register_uri_handler(s_server, &vol_protect_get_uri);
++
++  httpd_uri_t vol_protect_post_uri = {
++      .uri = "/api/audio/volume_protection",
++      .method = HTTP_POST,
++      .handler = volume_protection_post_handler};
++  httpd_register_uri_handler(s_server, &vol_protect_post_uri);
++
+   httpd_uri_t channel_mode_get_uri = {.uri = "/api/audio/channel",
+                                       .method = HTTP_GET,
+                                       .handler = channel_mode_get_handler};
+diff --git a/main/settings.c b/main/settings.c
+index a402fea..4fc5398 100644
+--- a/main/settings.c
++++ b/main/settings.c
+@@ -20,6 +20,7 @@ static const char *TAG = "settings";
+ #define NVS_KEY_DISPLAY_SLEEP      "disp_sleep"
+ #define NVS_KEY_DISPLAY_SLEEP_PLAY "disp_slp_play"
+ #define NVS_KEY_BT_MEDIA_DISPLAY   "bt_media_ui"
++#define NVS_KEY_VOL_PROTECT        "vol_protect"
+ #define NVS_KEY_TITLE_MODE     "title_mode"
+ #define NVS_KEY_CHANNEL_MODE   "chan_mode"
+ #define NVS_KEY_SUB_OFFSET     "sub_off"
+@@ -514,6 +515,56 @@ esp_err_t settings_set_bt_media_display(bool enabled) {
+   return err;
+ }
+ 
++/* ================================================================== */
++/*  Mode-switch volume protection (1–100%)                             */
++/* ================================================================== */
++
++esp_err_t settings_get_volume_protection(uint8_t *percent) {
++  if (!percent) {
++    return ESP_ERR_INVALID_ARG;
++  }
++
++  nvs_handle_t nvs;
++  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READONLY, &nvs);
++  if (err != ESP_OK) {
++    return ESP_ERR_NOT_FOUND;
++  }
++
++  err = nvs_get_u8(nvs, NVS_KEY_VOL_PROTECT, percent);
++  nvs_close(nvs);
++  return err;
++}
++
++esp_err_t settings_set_volume_protection(uint8_t percent) {
++  if (percent < 1) {
++    percent = 1;
++  }
++  if (percent > 100) {
++    percent = 100;
++  }
++
++  nvs_handle_t nvs;
++  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs);
++  if (err != ESP_OK) {
++    ESP_LOGE(TAG, "Failed to open NVS: %s", esp_err_to_name(err));
++    return err;
++  }
++
++  err = nvs_set_u8(nvs, NVS_KEY_VOL_PROTECT, percent);
++  if (err == ESP_OK) {
++    err = nvs_commit(nvs);
++  }
++  nvs_close(nvs);
++
++  if (err == ESP_OK) {
++    ESP_LOGI(TAG, "Saved volume protection: %u%%", percent);
++  } else {
++    ESP_LOGE(TAG, "Failed to save volume protection: %s",
++             esp_err_to_name(err));
++  }
++  return err;
++}
++
+ /* ================================================================== */
+ /*  OLED standby title mode                                            */
+ /* ================================================================== */
+diff --git a/main/settings.h b/main/settings.h
+index cff1d9d..0b215c8 100644
+--- a/main/settings.h
++++ b/main/settings.h
+@@ -152,6 +152,19 @@ esp_err_t settings_get_bt_media_display(bool *enabled);
+  */
+ esp_err_t settings_set_bt_media_display(bool enabled);
+ 
++/**
++ * Get the mode-switch volume protection ceiling (1–100%).
++ * When unset in NVS, returns ESP_ERR_NOT_FOUND (caller should default to 100 =
++ * no limit).
++ */
++esp_err_t settings_get_volume_protection(uint8_t *percent);
++
++/**
++ * Save the mode-switch volume protection ceiling (clamped to 1–100).
++ * On input-mode change, volume above this percent is pulled down.
++ */
++esp_err_t settings_set_volume_protection(uint8_t percent);
++
+ /**
+  * Get the OLED standby title mode ("model" or "device").
+  * @param buf Output buffer (must hold at least 7 bytes)

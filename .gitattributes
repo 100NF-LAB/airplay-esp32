@@ -1,0 +1,2 @@
+# Preserve the exact archived source patch bytes and its blank context lines.
+docs/migration/*.patch -text whitespace=-blank-at-eol
