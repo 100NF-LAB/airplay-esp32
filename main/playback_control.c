@@ -1,3 +1,4 @@
+#include "product_runtime.h"
 /**
  * Source-agnostic playback controller.
  *
@@ -47,6 +48,7 @@ esp_err_t playback_control_init(void) {
 
 void playback_control_set_source(playback_source_t source) {
   s_muted = false;
+  product_set_local_mute(false);
   s_source = source;
   ESP_LOGI(TAG, "Source set to %d", source);
 }
@@ -127,11 +129,13 @@ void playback_control_play_pause(void) {
         }
         dac_set_volume(VOLUME_MIN_DB);
         s_muted = true;
+        product_set_local_mute(true);
         rtsp_events_emit(RTSP_EVENT_PAUSED, NULL);
         ESP_LOGI(TAG, "AirPlay muted locally (was %.1f dB)", s_pre_mute_db);
       } else {
         dac_set_volume(s_pre_mute_db);
         s_muted = false;
+        product_set_local_mute(false);
         rtsp_events_emit(RTSP_EVENT_PLAYING, NULL);
         ESP_LOGI(TAG, "AirPlay unmuted locally (%.1f dB)", s_pre_mute_db);
       }
@@ -220,11 +224,13 @@ void playback_control_toggle_mute(void) {
       }
       dac_set_volume(VOLUME_MIN_DB);
       s_muted = true;
+      product_set_local_mute(true);
       rtsp_events_emit(RTSP_EVENT_PAUSED, NULL);
       ESP_LOGI(TAG, "AirPlay muted locally (was %.1f dB)", s_pre_mute_db);
     } else {
       dac_set_volume(s_pre_mute_db);
       s_muted = false;
+      product_set_local_mute(false);
       rtsp_events_emit(RTSP_EVENT_PLAYING, NULL);
       ESP_LOGI(TAG, "AirPlay unmuted locally (%.1f dB)", s_pre_mute_db);
     }

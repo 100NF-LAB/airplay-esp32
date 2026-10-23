@@ -2,13 +2,16 @@
 
 #include "esp_err.h"
 #include <stdbool.h>
+#include <stdint.h>
 
 /**
  * Persistent settings storage (NVS)
  */
 
-// Default device name (used if none configured)
-#define SETTINGS_DEFAULT_DEVICE_NAME "ESP32 AirPlay"
+// Default device name (used if none configured). Defaults to the product
+// display name (CONFIG_DEVICE_MODEL_DISP), so each model advertises itself
+// by its model name until the user renames it.
+#define SETTINGS_DEFAULT_DEVICE_NAME CONFIG_DEVICE_MODEL_DISP
 
 /**
  * Initialize settings module (call once at startup)
@@ -130,6 +133,89 @@ esp_err_t settings_get_led_brightness(uint8_t *brightness);
  */
 esp_err_t settings_set_led_brightness(uint8_t brightness);
 
+// ---- Display sleep timeouts ----
+
+/**
+ * Get the saved OLED standby/idle sleep timeout in seconds.
+ * @param seconds Output: -1 = Never (no auto-blank), 0 = blank immediately,
+ *                else the timeout in seconds (max 3600 = 1 h)
+ * @return ESP_OK if found, ESP_ERR_NOT_FOUND if no saved value
+ */
+esp_err_t settings_get_display_sleep(int32_t *seconds);
+
+/**
+ * Save the OLED standby/idle sleep timeout (seconds) to persistent storage.
+ * @param seconds -1 = Never, 0 = immediate, else 1..3600
+ */
+esp_err_t settings_set_display_sleep(int32_t seconds);
+
+/**
+ * Get the saved OLED sleep timeout used while playing.
+ * Same encoding as settings_get_display_sleep().
+ */
+esp_err_t settings_get_display_sleep_playing(int32_t *seconds);
+
+/**
+ * Save the OLED playing sleep timeout (seconds).
+ */
+esp_err_t settings_set_display_sleep_playing(int32_t seconds);
+
+/**
+ * Get whether Bluetooth OLED media info (experimental) is enabled.
+ * @param enabled Output; when unset in NVS, returns ESP_ERR_NOT_FOUND
+ *                (caller should default to false / off).
+ */
+esp_err_t settings_get_bt_media_display(bool *enabled);
+
+/**
+ * Persist Bluetooth OLED media-info display preference.
+ */
+esp_err_t settings_set_bt_media_display(bool enabled);
+
+/**
+ * Get the mode-switch volume protection ceiling (1–100%).
+ * When unset in NVS, returns ESP_ERR_NOT_FOUND (caller should default to 100 =
+ * no limit).
+ */
+esp_err_t settings_get_volume_protection(uint8_t *percent);
+
+/**
+ * Save the mode-switch volume protection ceiling (clamped to 1–100).
+ * On input-mode change, volume above this percent is pulled down.
+ */
+esp_err_t settings_set_volume_protection(uint8_t percent);
+
+/**
+ * Get the OLED standby title mode ("model" or "device").
+ * @param buf Output buffer (must hold at least 7 bytes)
+ * @param len Size of buf
+ * @return ESP_OK if found, ESP_ERR_NOT_FOUND if unset (caller uses "model")
+ */
+esp_err_t settings_get_title_mode(char *buf, size_t len);
+
+/**
+ * Save the OLED standby title mode.
+ * @param mode "model" (product display name) or "device" (AirPlay device name)
+ */
+esp_err_t settings_set_title_mode(const char *mode);
+
+// ---- UI language ----
+
+/**
+ * Get the saved UI language code ("zh" or "en").
+ * @param buf Output buffer (must hold at least 3 bytes: 2-char code + NUL)
+ * @param len Size of buf
+ * @return ESP_OK if found, ESP_ERR_NOT_FOUND if no saved value (caller
+ *         applies the "zh" default)
+ */
+esp_err_t settings_get_language(char *buf, size_t len);
+
+/**
+ * Save the UI language code to persistent storage.
+ * @param lang "zh" or "en" (anything else returns ESP_ERR_INVALID_ARG)
+ */
+esp_err_t settings_set_language(const char *lang);
+
 // ---- EQ settings ----
 
 /** Number of EQ bands stored in NVS */
@@ -172,6 +258,22 @@ esp_err_t settings_get_channel_mode(uint8_t *mode);
  * @param mode audio_channel_mode_t value
  */
 esp_err_t settings_set_channel_mode(uint8_t mode);
+
+// ---- AirPlay synchronization offset ----
+
+#define SETTINGS_AUDIO_SYNC_OFFSET_MIN_MS (-1000)
+#define SETTINGS_AUDIO_SYNC_OFFSET_MAX_MS 1000
+
+/**
+ * Get the cached synchronization offset in milliseconds (default 0).
+ * Positive values delay playback; negative values advance it.
+ */
+int32_t settings_get_audio_sync_offset_ms(void);
+
+/**
+ * Persist and apply the synchronization offset without restarting playback.
+ */
+esp_err_t settings_set_audio_sync_offset_ms(int32_t offset_ms);
 
 // ---- Sub level offset ----
 

@@ -267,6 +267,8 @@ static void on_rtsp_event(rtsp_event_t event, const rtsp_event_data_t *data,
     break;
   case RTSP_EVENT_METADATA:
     break;
+  case RTSP_EVENT_VOLUME:
+    break;
   }
 }
 

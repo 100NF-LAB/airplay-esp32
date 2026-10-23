@@ -1,4 +1,36 @@
 menu "Airplay ESP Configuration"
+    choice AIRPLAY_PRODUCT
+        prompt "Product firmware"
+        default PRODUCT_GENERIC
+
+        config PRODUCT_GENERIC
+            bool "Generic upstream board"
+        config PRODUCT_ANYPLAY
+            bool "AnyPlay"
+            depends on IDF_TARGET_ESP32S3
+        config PRODUCT_DSPBOX_PRO
+            bool "DSPBOX Pro"
+            depends on IDF_TARGET_ESP32S3
+    endchoice
+
+    menu "External Bluetooth audio transmitter"
+        config BT_UART_ENABLED
+            bool "Control external ESP32 A2DP transmitter over UART"
+            depends on PRODUCT_ANYPLAY && AUDIO_OUTPUT_I2S && !DAC_CONTROLS_VOLUME
+            default y
+            help
+                Uses A2DP-UART/1.2. Audio remains on stereo Philips I2S.
+        config BT_UART_TX_GPIO
+            int "UART1 TX GPIO (to transmitter RX)"
+            depends on BT_UART_ENABLED
+            range 0 48
+            default 17
+        config BT_UART_RX_GPIO
+            int "UART1 RX GPIO (from transmitter TX)"
+            depends on BT_UART_ENABLED
+            range 0 48
+            default 18
+    endmenu
     # Board configuration is now in components/boards/Kconfig.projbuild
     
     menu "LED Configuration"
@@ -113,11 +145,34 @@ menu "Airplay ESP Configuration"
     endmenu
 
     menu "WiFi Configuration"
+    config DEVICE_MODEL
+        string "Device Model Identifier"
+        default "AnyPlay" if PRODUCT_ANYPLAY
+        default "DSPBOX_Pro" if PRODUCT_DSPBOX_PRO
+        default "ESP32_AirPlay"
+        help
+            Machine-friendly model code: no spaces, ASCII only. Used as the
+            captive-portal AP SSID prefix (broadcast as "<MODEL>-Setup") and a
+            log/identity tag. Compile-time only — the same firmware always
+            runs on one product model.
+
+    config DEVICE_MODEL_DISP
+        string "Device Model Display Name"
+        default "AnyPlay" if PRODUCT_ANYPLAY
+        default "DSPBOX Pro" if PRODUCT_DSPBOX_PRO
+        default "ESP32 AirPlay"
+        help
+            Human-friendly product name shown on the OLED boot/standby screen,
+            the WebUI title, and as the default AirPlay device name. Spaces
+            and UTF-8 are OK (e.g. "DSPBOX Pro"). Compile-time only.
+
     config DEFAULT_AP_SSID
         string "Access Point SSID"
         default "ESP32-AirPlay-Setup"
         help
-            SSID (network name) the ESP32 will broadcast.
+            Legacy fixed SSID. The AP SSID is now derived from the device
+            model ("<DEVICE_MODEL>-Setup"); this option is kept for
+            compatibility and no longer drives the broadcast SSID by default.
 
     config DEFAULT_AP_PASSWORD
         string "Access Point Password"
@@ -235,6 +290,45 @@ menu "Airplay ESP Configuration"
                 modern devices use numeric comparison (both sides
                 confirm a displayed number) instead of the legacy PIN.
                 A screen is required for this.
+    endmenu
+
+    menu "Bluetooth SoC (BP1048) UART"
+        config BT_SOC_UART_ENABLE
+            bool "Enable external Bluetooth SoC control over UART (BP1048)"
+            depends on PRODUCT_DSPBOX_PRO && AUDIO_OUTPUT_SPDIF
+            default y
+            help
+                Drive a BP1048-class Bluetooth SoC over UART. While AirPlay is
+                active the SoC is switched to an S/PDIF input mode (optical or
+                coaxial, auto-detected) and its volume is controlled remotely;
+                on AirPlay disconnect the SoC returns to its previous mode after
+                an idle delay. Enables CONFIG_DAC_CONTROLS_VOLUME so the local
+                S/PDIF stream stays at full scale while the SoC attenuates.
+
+        config BT_SOC_UART_TX_GPIO
+            int "BP1048 UART TX GPIO"
+            default 17
+            depends on BT_SOC_UART_ENABLE
+            help
+                ESP32 transmit pin -> BP1048 receive. Must not collide with the
+                S/PDIF DOUT pin or flash/PSRAM/strapping pins.
+
+        config BT_SOC_UART_RX_GPIO
+            int "BP1048 UART RX GPIO"
+            default 18
+            depends on BT_SOC_UART_ENABLE
+            help
+                BP1048 transmit -> ESP32 receive pin.
+
+        config RGB_SEL_GPIO
+            int "RGB mux select GPIO (RGB_SEL, -1 to disable)"
+            default -1
+            depends on BT_SOC_UART_ENABLE
+            range -1 48
+            help
+                Hardware mux for the RGB LED: drive low so the BP1048 controls
+                the LED, drive high so the ESP32 controls it. Initialized low
+                at boot (BP1048 owns RGB). Set to -1 if the board has no mux.
     endmenu
 
     menu "Display Configuration"
@@ -390,12 +484,54 @@ menu "Airplay ESP Configuration"
                 help
                     Rotate the display output 180 degrees.
 
+            config DISPLAY_CJK_FONT
+                bool "Render CJK (Chinese) track metadata"
+                default n
+                depends on PRODUCT_DSPBOX_PRO && !DISPLAY_DRIVER_ST7789
+                help
+                    Use the WenQuanYi 13px GB2312 font (u8g2_font_wqy13_t_gb2312,
+                    ~220 KB in flash) for the title/artist/album lines so
+                    Chinese and other GB2312 characters render. ASCII still
+                    draws via the font's Latin glyphs, so titles are no longer
+                    bold. Characters outside GB2312 (e.g. some GBK extensions)
+                    are skipped. Only the u8g2/OLED backend uses this.
+
             config DISPLAY_UPDATE_MS
                 int "Display refresh interval (ms)"
                 default 500
                 range 100 5000
                 help
                     How often the display redraws in milliseconds.
+
+            config DISPLAY_SPLASH
+                bool "Show BMP splash on OLED boot"
+                default n
+                depends on PRODUCT_DSPBOX_PRO && !DISPLAY_DRIVER_ST7789 && DISPLAY_HEIGHT_64
+                help
+                    Show a full-screen 1bpp splash converted from a BMP at
+                    build time, then switch to the standby screen after the
+                    configured duration. The firmware version is drawn in the
+                    bottom 8px of the splash only.
+
+            if DISPLAY_SPLASH
+                config DISPLAY_SPLASH_IMAGE
+                    string "Splash BMP path (relative to project root)"
+                    default "products/dspbox-pro/assets/DSPBOX Pro.bmp"
+                    help
+                        Source BMP (any common uncompressed format; typically
+                        128x64). CMake converts it to an embedded 1bpp bitmap
+                        on every build when the file changes.
+
+                config DISPLAY_SPLASH_DURATION_MS
+                    int "Splash duration (ms)"
+                    default 3000
+                    range 500 10000
+                    help
+                        How long the splash stays on screen before any other
+                        UI (standby, mode overlay, now-playing). Session and
+                        mode events during the splash are deferred until it
+                        finishes.
+            endif
         endif
     endmenu
 

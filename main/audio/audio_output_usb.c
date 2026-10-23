@@ -198,6 +198,10 @@ void audio_output_start(void) {
                           AUDIO_PLAYBACK_TASK_PRIORITY, NULL, PLAYBACK_CORE);
 }
 
+void audio_output_stop(void) {
+  // USB UAC playback has no stop teardown path today.
+}
+
 void audio_output_flush(void) {
   flush_requested = true;
 }

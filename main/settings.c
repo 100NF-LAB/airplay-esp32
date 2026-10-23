@@ -1,6 +1,7 @@
 #include "settings.h"
 
 #include "dac.h"
+#include "product_runtime.h"
 #include "esp_log.h"
 #include "esp_mac.h"
 #include "nvs.h"
@@ -14,19 +15,26 @@ static const char *TAG = "settings";
 #ifdef CONFIG_BT_A2DP_ENABLE
 #define NVS_KEY_BT_VOLUME "bt_vol"
 #endif
-#define NVS_KEY_WIFI_SSID      "wifi_ssid"
-#define NVS_KEY_WIFI_PASSWORD  "wifi_pass"
-#define NVS_KEY_DEVICE_NAME    "device_name"
-#define NVS_KEY_EQ_GAINS       "eq_gains"
-#define NVS_KEY_LED_BRIGHTNESS "led_bright"
-#define NVS_KEY_CHANNEL_MODE   "chan_mode"
-#define NVS_KEY_SUB_OFFSET     "sub_off"
-#define NVS_KEY_SUB_XOVER      "sub_xo"
-#define NVS_KEY_SUB_EQ         "sub_eq"
-#define NVS_KEY_BIAMP_XOVER    "ba_xo"
-#define NVS_KEY_BIAMP_SWAP     "ba_swap"
-#define NVS_KEY_BIAMP_EQ       "ba_eq"
-#define NVS_KEY_DUAL_MODE      "dual_mode"
+#define NVS_KEY_WIFI_SSID          "wifi_ssid"
+#define NVS_KEY_WIFI_PASSWORD      "wifi_pass"
+#define NVS_KEY_DEVICE_NAME        "device_name"
+#define NVS_KEY_EQ_GAINS           "eq_gains"
+#define NVS_KEY_LED_BRIGHTNESS     "led_bright"
+#define NVS_KEY_DISPLAY_SLEEP      "disp_sleep"
+#define NVS_KEY_DISPLAY_SLEEP_PLAY "disp_slp_play"
+#define NVS_KEY_BT_MEDIA_DISPLAY   "bt_media_ui"
+#define NVS_KEY_VOL_PROTECT        "vol_protect"
+#define NVS_KEY_TITLE_MODE         "title_mode"
+#define NVS_KEY_CHANNEL_MODE       "chan_mode"
+#define NVS_KEY_AUDIO_SYNC         "audio_sync_ms"
+#define NVS_KEY_SUB_OFFSET         "sub_off"
+#define NVS_KEY_SUB_XOVER          "sub_xo"
+#define NVS_KEY_SUB_EQ             "sub_eq"
+#define NVS_KEY_BIAMP_XOVER        "ba_xo"
+#define NVS_KEY_BIAMP_SWAP         "ba_swap"
+#define NVS_KEY_BIAMP_EQ           "ba_eq"
+#define NVS_KEY_DUAL_MODE          "dual_mode"
+#define NVS_KEY_LANGUAGE           "ui_lang"
 
 #define MAX_WIFI_SSID_LEN     32
 #define MAX_WIFI_PASSWORD_LEN 64
@@ -43,6 +51,7 @@ static bool g_bt_volume_loaded = false;
 
 static float g_eq_gains[SETTINGS_EQ_BANDS];
 static bool g_eq_loaded = false;
+static int32_t g_audio_sync_offset_ms;
 
 esp_err_t settings_init(void) {
   // Load volume on init
@@ -65,9 +74,19 @@ esp_err_t settings_init(void) {
       ESP_LOGI(TAG, "Loaded EQ gains (%d bands)", SETTINGS_EQ_BANDS);
     }
 
+    int32_t sync_offset_ms;
+    if (nvs_get_i32(nvs, NVS_KEY_AUDIO_SYNC, &sync_offset_ms) == ESP_OK &&
+        sync_offset_ms >= SETTINGS_AUDIO_SYNC_OFFSET_MIN_MS &&
+        sync_offset_ms <= SETTINGS_AUDIO_SYNC_OFFSET_MAX_MS) {
+      __atomic_store_n(&g_audio_sync_offset_ms, sync_offset_ms,
+                       __ATOMIC_RELAXED);
+      ESP_LOGI(TAG, "Loaded audio sync offset: %ld ms", (long)sync_offset_ms);
+    }
+
     nvs_close(nvs);
   }
 
+  product_volume_changed(g_volume_db);
   return ESP_OK;
 }
 
@@ -94,6 +113,7 @@ esp_err_t settings_set_volume(float volume_db) {
 
   g_volume_db = volume_db;
   g_volume_loaded = true;
+  product_volume_changed(volume_db);
   return ESP_OK;
 }
 
@@ -396,6 +416,308 @@ esp_err_t settings_set_led_brightness(uint8_t brightness) {
 }
 
 /* ================================================================== */
+/*  Display sleep timeouts (standby vs playing)                        */
+/* ================================================================== */
+
+static esp_err_t clamp_display_sleep(int32_t *seconds) {
+  if (!seconds) {
+    return ESP_ERR_INVALID_ARG;
+  }
+  if (*seconds < -1) {
+    *seconds = -1;
+  }
+  if (*seconds > 3600) {
+    *seconds = 3600;
+  }
+  return ESP_OK;
+}
+
+esp_err_t settings_get_display_sleep(int32_t *seconds) {
+  if (!seconds) {
+    return ESP_ERR_INVALID_ARG;
+  }
+
+  nvs_handle_t nvs;
+  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READONLY, &nvs);
+  if (err != ESP_OK) {
+    return ESP_ERR_NOT_FOUND;
+  }
+
+  err = nvs_get_i32(nvs, NVS_KEY_DISPLAY_SLEEP, seconds);
+  nvs_close(nvs);
+  return err;
+}
+
+esp_err_t settings_set_display_sleep(int32_t seconds) {
+  if (clamp_display_sleep(&seconds) != ESP_OK) {
+    return ESP_ERR_INVALID_ARG;
+  }
+
+  nvs_handle_t nvs;
+  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs);
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "Failed to open NVS: %s", esp_err_to_name(err));
+    return err;
+  }
+
+  err = nvs_set_i32(nvs, NVS_KEY_DISPLAY_SLEEP, seconds);
+  if (err == ESP_OK) {
+    err = nvs_commit(nvs);
+  }
+  nvs_close(nvs);
+
+  if (err == ESP_OK) {
+    ESP_LOGI(TAG, "Saved display standby sleep: %d s", seconds);
+  } else {
+    ESP_LOGE(TAG, "Failed to save display sleep: %s", esp_err_to_name(err));
+  }
+  return err;
+}
+
+esp_err_t settings_get_display_sleep_playing(int32_t *seconds) {
+  if (!seconds) {
+    return ESP_ERR_INVALID_ARG;
+  }
+
+  nvs_handle_t nvs;
+  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READONLY, &nvs);
+  if (err != ESP_OK) {
+    return ESP_ERR_NOT_FOUND;
+  }
+
+  err = nvs_get_i32(nvs, NVS_KEY_DISPLAY_SLEEP_PLAY, seconds);
+  nvs_close(nvs);
+  return err;
+}
+
+esp_err_t settings_set_display_sleep_playing(int32_t seconds) {
+  if (clamp_display_sleep(&seconds) != ESP_OK) {
+    return ESP_ERR_INVALID_ARG;
+  }
+
+  nvs_handle_t nvs;
+  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs);
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "Failed to open NVS: %s", esp_err_to_name(err));
+    return err;
+  }
+
+  err = nvs_set_i32(nvs, NVS_KEY_DISPLAY_SLEEP_PLAY, seconds);
+  if (err == ESP_OK) {
+    err = nvs_commit(nvs);
+  }
+  nvs_close(nvs);
+
+  if (err == ESP_OK) {
+    ESP_LOGI(TAG, "Saved display playing sleep: %d s", seconds);
+  } else {
+    ESP_LOGE(TAG, "Failed to save display playing sleep: %s",
+             esp_err_to_name(err));
+  }
+  return err;
+}
+
+/* ================================================================== */
+/*  Bluetooth OLED media display (experimental)                        */
+/* ================================================================== */
+
+esp_err_t settings_get_bt_media_display(bool *enabled) {
+  if (!enabled) {
+    return ESP_ERR_INVALID_ARG;
+  }
+
+  nvs_handle_t nvs;
+  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READONLY, &nvs);
+  if (err != ESP_OK) {
+    return ESP_ERR_NOT_FOUND;
+  }
+
+  uint8_t v = 0;
+  err = nvs_get_u8(nvs, NVS_KEY_BT_MEDIA_DISPLAY, &v);
+  nvs_close(nvs);
+  if (err != ESP_OK) {
+    return err;
+  }
+  *enabled = (v != 0);
+  return ESP_OK;
+}
+
+esp_err_t settings_set_bt_media_display(bool enabled) {
+  nvs_handle_t nvs;
+  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs);
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "Failed to open NVS: %s", esp_err_to_name(err));
+    return err;
+  }
+
+  err = nvs_set_u8(nvs, NVS_KEY_BT_MEDIA_DISPLAY, enabled ? 1 : 0);
+  if (err == ESP_OK) {
+    err = nvs_commit(nvs);
+  }
+  nvs_close(nvs);
+
+  if (err == ESP_OK) {
+    ESP_LOGI(TAG, "Saved BT media display: %s", enabled ? "on" : "off");
+  } else {
+    ESP_LOGE(TAG, "Failed to save BT media display: %s", esp_err_to_name(err));
+  }
+  return err;
+}
+
+/* ================================================================== */
+/*  Mode-switch volume protection (1–100%)                             */
+/* ================================================================== */
+
+esp_err_t settings_get_volume_protection(uint8_t *percent) {
+  if (!percent) {
+    return ESP_ERR_INVALID_ARG;
+  }
+
+  nvs_handle_t nvs;
+  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READONLY, &nvs);
+  if (err != ESP_OK) {
+    return ESP_ERR_NOT_FOUND;
+  }
+
+  err = nvs_get_u8(nvs, NVS_KEY_VOL_PROTECT, percent);
+  nvs_close(nvs);
+  return err;
+}
+
+esp_err_t settings_set_volume_protection(uint8_t percent) {
+  if (percent < 1) {
+    percent = 1;
+  }
+  if (percent > 100) {
+    percent = 100;
+  }
+
+  nvs_handle_t nvs;
+  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs);
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "Failed to open NVS: %s", esp_err_to_name(err));
+    return err;
+  }
+
+  err = nvs_set_u8(nvs, NVS_KEY_VOL_PROTECT, percent);
+  if (err == ESP_OK) {
+    err = nvs_commit(nvs);
+  }
+  nvs_close(nvs);
+
+  if (err == ESP_OK) {
+    ESP_LOGI(TAG, "Saved volume protection: %u%%", percent);
+  } else {
+    ESP_LOGE(TAG, "Failed to save volume protection: %s", esp_err_to_name(err));
+  }
+  return err;
+}
+
+/* ================================================================== */
+/*  OLED standby title mode                                            */
+/* ================================================================== */
+
+esp_err_t settings_get_title_mode(char *buf, size_t len) {
+  if (!buf || len < 7) {
+    return ESP_ERR_INVALID_ARG;
+  }
+
+  nvs_handle_t nvs;
+  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READONLY, &nvs);
+  if (err != ESP_OK) {
+    return ESP_ERR_NOT_FOUND;
+  }
+
+  size_t required_size = len;
+  err = nvs_get_str(nvs, NVS_KEY_TITLE_MODE, buf, &required_size);
+  nvs_close(nvs);
+
+  if (err == ESP_OK && required_size > len) {
+    return ESP_ERR_NVS_INVALID_LENGTH;
+  }
+
+  return err;
+}
+
+esp_err_t settings_set_title_mode(const char *mode) {
+  if (!mode || (strcmp(mode, "model") != 0 && strcmp(mode, "device") != 0)) {
+    return ESP_ERR_INVALID_ARG;
+  }
+
+  nvs_handle_t nvs;
+  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs);
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "Failed to open NVS: %s", esp_err_to_name(err));
+    return err;
+  }
+
+  err = nvs_set_str(nvs, NVS_KEY_TITLE_MODE, mode);
+  if (err == ESP_OK) {
+    err = nvs_commit(nvs);
+  }
+  nvs_close(nvs);
+
+  if (err == ESP_OK) {
+    ESP_LOGI(TAG, "Saved title mode: %s", mode);
+  } else {
+    ESP_LOGE(TAG, "Failed to save title mode: %s", esp_err_to_name(err));
+  }
+  return err;
+}
+
+/* ================================================================== */
+/*  UI language                                                        */
+/* ================================================================== */
+
+esp_err_t settings_get_language(char *buf, size_t len) {
+  if (!buf || len < 3) {
+    return ESP_ERR_INVALID_ARG;
+  }
+
+  nvs_handle_t nvs;
+  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READONLY, &nvs);
+  if (err != ESP_OK) {
+    return ESP_ERR_NOT_FOUND;
+  }
+
+  size_t required_size = len;
+  err = nvs_get_str(nvs, NVS_KEY_LANGUAGE, buf, &required_size);
+  nvs_close(nvs);
+
+  if (err == ESP_OK && required_size > len) {
+    return ESP_ERR_NVS_INVALID_LENGTH;
+  }
+
+  return err;
+}
+
+esp_err_t settings_set_language(const char *lang) {
+  if (!lang || (strcmp(lang, "zh") != 0 && strcmp(lang, "en") != 0)) {
+    return ESP_ERR_INVALID_ARG;
+  }
+
+  nvs_handle_t nvs;
+  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs);
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "Failed to open NVS: %s", esp_err_to_name(err));
+    return err;
+  }
+
+  err = nvs_set_str(nvs, NVS_KEY_LANGUAGE, lang);
+  if (err == ESP_OK) {
+    err = nvs_commit(nvs);
+  }
+  nvs_close(nvs);
+
+  if (err == ESP_OK) {
+    ESP_LOGI(TAG, "Saved UI language: %s", lang);
+  } else {
+    ESP_LOGE(TAG, "Failed to save UI language: %s", esp_err_to_name(err));
+  }
+  return err;
+}
+
+/* ================================================================== */
 /*  EQ Gains                                                           */
 /* ================================================================== */
 
@@ -520,6 +842,37 @@ esp_err_t settings_set_channel_mode(uint8_t mode) {
     ESP_LOGI(TAG, "Saved channel mode: %d", mode);
   } else {
     ESP_LOGE(TAG, "Failed to save channel mode: %s", esp_err_to_name(err));
+  }
+  return err;
+}
+
+int32_t settings_get_audio_sync_offset_ms(void) {
+  return __atomic_load_n(&g_audio_sync_offset_ms, __ATOMIC_RELAXED);
+}
+
+esp_err_t settings_set_audio_sync_offset_ms(int32_t offset_ms) {
+  if (offset_ms < SETTINGS_AUDIO_SYNC_OFFSET_MIN_MS ||
+      offset_ms > SETTINGS_AUDIO_SYNC_OFFSET_MAX_MS) {
+    return ESP_ERR_INVALID_ARG;
+  }
+  if (offset_ms == settings_get_audio_sync_offset_ms()) {
+    return ESP_OK;
+  }
+
+  nvs_handle_t nvs;
+  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs);
+  if (err != ESP_OK) {
+    return err;
+  }
+  err = nvs_set_i32(nvs, NVS_KEY_AUDIO_SYNC, offset_ms);
+  if (err == ESP_OK) {
+    err = nvs_commit(nvs);
+  }
+  nvs_close(nvs);
+
+  if (err == ESP_OK) {
+    __atomic_store_n(&g_audio_sync_offset_ms, offset_ms, __ATOMIC_RELAXED);
+    ESP_LOGI(TAG, "Saved audio sync offset: %ld ms", (long)offset_ms);
   }
   return err;
 }

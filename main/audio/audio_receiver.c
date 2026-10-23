@@ -15,6 +15,7 @@
 #include "audio_stream.h"
 #include "audio_timing.h"
 #include "ptp_clock.h"
+#include "product_runtime.h"
 
 #define DEFAULT_SAMPLE_RATE     44100
 #define DEFAULT_CHANNELS        2
@@ -368,6 +369,7 @@ void audio_receiver_set_anchor_time(uint64_t clock_id, uint64_t network_time_ns,
 
 void audio_receiver_set_playing(bool playing) {
   audio_timing_set_playing(&receiver.timing, playing);
+  product_set_playing(playing);
   if (!playing) {
     receiver.blocks_read_in_sequence = 0;
     // Snapshot the expected RTP position at the moment of pause so that
@@ -530,6 +532,9 @@ void audio_receiver_set_client_control(uint32_t client_ip,
 }
 
 void audio_receiver_stop(void) {
+  // Publish before receiver teardown, which can block while socket tasks exit.
+  product_set_playing(false);
+  product_track_reset();
   if (receiver.realtime_stream && receiver.realtime_stream->ops &&
       receiver.realtime_stream->ops->stop) {
     receiver.realtime_stream->ops->stop(receiver.realtime_stream);
@@ -642,6 +647,7 @@ void audio_receiver_pause(void) {
   // SETRATEANCHORTIME anchor that re-aligns the buffered frames to the
   // correct wall-clock position; no flush or offset compensation is needed.
   audio_timing_set_playing(&receiver.timing, false);
+  product_set_playing(false);
   receiver.blocks_read_in_sequence = 0;
 }
 

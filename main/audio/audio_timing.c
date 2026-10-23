@@ -9,6 +9,7 @@
 #include "esp_timer.h"
 #include "ntp_clock.h"
 #include "ptp_clock.h"
+#include "settings.h"
 
 #define DEFAULT_BUFFER_LATENCY_US 2000 // 2ms startup jitter buffer
 // Additional pipeline latency to account for task scheduling, I2S write
@@ -185,6 +186,10 @@ static bool compute_early_us(const audio_timing_t *timing,
     break;
   }
 
+  // Shift the audible deadline, independently of stream latency and the
+  // downstream pipeline. A negative value compensates for an external delay.
+  target_ns += (int64_t)timing->sync_offset_ms * 1000000LL;
+
   // Subtract the output pipeline delay: the time between this call handing a
   // sample to the backend and that sample leaving the DAC.
   //
@@ -249,6 +254,7 @@ void audio_timing_init(audio_timing_t *timing, size_t pending_capacity) {
 
   memset(timing, 0, sizeof(*timing));
   timing->output_latency_us = DEFAULT_BUFFER_LATENCY_US;
+  timing->sync_offset_ms = settings_get_audio_sync_offset_ms();
   timing->playing = true;
 
   if (pending_capacity > 0) {
@@ -401,6 +407,16 @@ size_t audio_timing_read(audio_timing_t *timing, audio_buffer_t *buffer,
 
   if (!timing->playing) {
     return 0;
+  }
+
+  int32_t sync_offset_ms = settings_get_audio_sync_offset_ms();
+  if (sync_offset_ms != timing->sync_offset_ms) {
+    timing->sync_offset_ms = sync_offset_ms;
+    timing->consecutive_early_frames = 0;
+    timing->late_drop_count = 0;
+    timing->late_drop_active = false;
+    audio_timing_reset_continuity(timing);
+    ESP_LOGI(TAG, "Applying audio sync offset: %ld ms", (long)sync_offset_ms);
   }
 
   const audio_format_t *format = &stream->format;

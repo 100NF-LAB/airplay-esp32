@@ -20,6 +20,8 @@
 #include "audio_output.h"
 #include "audio_receiver.h"
 #include "audio_stream.h"
+#include "product_runtime.h"
+#include "media_progress.h"
 #ifdef CONFIG_BT_A2DP_ENABLE
 #include "dac.h"
 #endif
@@ -1088,6 +1090,7 @@ static void handle_setup(int socket, rtsp_conn_t *conn,
           audio_format_t format = {0};
           rtsp_codec_configure(codec_type, &format, sample_rate,
                                samples_per_frame);
+          conn->sample_rate = format.sample_rate;
           audio_receiver_set_format(&format);
         }
       }
@@ -1523,8 +1526,9 @@ static void parse_dmap_metadata(const uint8_t *data, size_t len,
  * Progress format: "start/current/end" in RTP timestamp units
  * Sample rate is typically 44100
  */
-static void parse_progress(const char *progress_str, uint32_t sample_rate,
-                           rtsp_metadata_t *meta) {
+static bool parse_progress(const char *progress_str, uint32_t sample_rate,
+                           rtsp_metadata_t *meta, uint32_t *position_ms,
+                           uint32_t *duration_ms) {
   uint64_t start = 0, current = 0, end = 0;
 
   // NOLINTNEXTLINE(bugprone-unchecked-string-to-number-conversion)
@@ -1534,8 +1538,12 @@ static void parse_progress(const char *progress_str, uint32_t sample_rate,
       sample_rate = 44100; // Default sample rate
     }
 
-    meta->position_secs = (uint32_t)((current - start) / sample_rate);
-    meta->duration_secs = (uint32_t)((end - start) / sample_rate);
+    if (!media_progress_rtp(start, current, end, sample_rate, position_ms,
+                            duration_ms))
+      return false;
+    meta->position_secs = *position_ms / 1000;
+    meta->duration_secs =
+        *duration_ms == MEDIA_TIME_UNKNOWN ? 0 : *duration_ms / 1000;
 
     char pos_str[16], dur_str[16];
     format_time_mmss(meta->position_secs, pos_str, sizeof(pos_str));
@@ -1544,7 +1552,9 @@ static void parse_progress(const char *progress_str, uint32_t sample_rate,
     ESP_LOGI(TAG,
              "Progress: %s / %s (raw: %" PRIu64 "/%" PRIu64 "/%" PRIu64 ")",
              pos_str, dur_str, start, current, end);
+    return true;
   }
+  return false;
 }
 
 static void handle_set_parameter(int socket, rtsp_conn_t *conn,
@@ -1555,6 +1565,8 @@ static void handle_set_parameter(int socket, rtsp_conn_t *conn,
   rtsp_event_data_t event_data;
   memset(&event_data, 0, sizeof(event_data));
   bool has_metadata = false;
+  bool has_progress = false;
+  uint32_t position_ms = MEDIA_TIME_UNKNOWN, duration_ms = MEDIA_TIME_UNKNOWN;
 
   // Check for progress header in raw request
   const char *progress_hdr = strstr((const char *)raw, "progress:");
@@ -1574,7 +1586,9 @@ static void handle_set_parameter(int socket, rtsp_conn_t *conn,
       if (val_len < sizeof(progress_val)) {
         memcpy(progress_val, progress_hdr + val_start, val_len);
         progress_val[val_len] = '\0';
-        parse_progress(progress_val, 44100, &event_data.metadata);
+        has_progress = parse_progress(
+            progress_val, conn->sample_rate > 0 ? conn->sample_rate : 44100,
+            &event_data.metadata, &position_ms, &duration_ms);
         has_metadata = true;
       }
     }
@@ -1596,7 +1610,9 @@ static void handle_set_parameter(int socket, rtsp_conn_t *conn,
         while (*prog == ' ') {
           prog++;
         }
-        parse_progress(prog, 44100, &event_data.metadata);
+        has_progress = parse_progress(
+            prog, conn->sample_rate > 0 ? conn->sample_rate : 44100,
+            &event_data.metadata, &position_ms, &duration_ms);
         has_metadata = true;
       }
     }
@@ -1654,14 +1670,20 @@ static void handle_set_parameter(int socket, rtsp_conn_t *conn,
       // Progress info from bplist
       double elapsed = 0, duration = 0;
       if (bplist_find_real(body, body_len, "elapsed", &elapsed)) {
-        event_data.metadata.position_secs = (uint32_t)elapsed;
+        position_ms = media_progress_seconds(elapsed);
+        has_progress = true;
+        event_data.metadata.position_secs =
+            position_ms == MEDIA_TIME_UNKNOWN ? 0 : position_ms / 1000;
         has_metadata = true;
         char elapsed_str[16];
-        format_time_mmss((uint32_t)elapsed, elapsed_str, sizeof(elapsed_str));
+        format_time_mmss(event_data.metadata.position_secs, elapsed_str,
+                         sizeof(elapsed_str));
         if (bplist_find_real(body, body_len, "duration", &duration)) {
-          event_data.metadata.duration_secs = (uint32_t)duration;
+          duration_ms = media_progress_seconds(duration);
+          event_data.metadata.duration_secs =
+              duration_ms == MEDIA_TIME_UNKNOWN ? 0 : duration_ms / 1000;
           char duration_str[16];
-          format_time_mmss((uint32_t)duration, duration_str,
+          format_time_mmss(event_data.metadata.duration_secs, duration_str,
                            sizeof(duration_str));
           ESP_LOGI(TAG, "Progress: %s / %s", elapsed_str, duration_str);
         } else {
@@ -1672,6 +1694,8 @@ static void handle_set_parameter(int socket, rtsp_conn_t *conn,
   }
 
   if (has_metadata) {
+    product_track_update(event_data.metadata.title, has_progress, position_ms,
+                         duration_ms);
     rtsp_events_emit(RTSP_EVENT_METADATA, &event_data);
   }
 

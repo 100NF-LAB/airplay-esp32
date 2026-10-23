@@ -32,6 +32,12 @@ void led_audio_feed(const int16_t *pcm, size_t stereo_samples);
 void led_set_error(bool error);
 
 /**
+ * Force all LEDs off while the BP1048 SoC is powered down.
+ * Clearing restores the previous playback/standby LED mode.
+ */
+void led_set_power_save(bool enable);
+
+/**
  * Set LED brightness (0–255). Persists to NVS and takes effect immediately.
  */
 esp_err_t led_set_brightness(uint8_t brightness);
