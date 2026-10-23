@@ -1,14 +1,49 @@
 #include "ota.h"
 
+#include "esp_app_desc.h"
 #include "esp_app_format.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_ota_ops.h"
 #include "mbedtls/sha256.h"
+#include "sdkconfig.h"
 #include <string.h>
 #include <sys/param.h>
 
 static const char *TAG = "ota";
+
+#define OTA_PREFIX_SIZE                                              \
+  (sizeof(esp_image_header_t) + sizeof(esp_image_segment_header_t) + \
+   sizeof(esp_app_desc_t))
+
+/* Read the app descriptor before esp_ota_begin(), which may erase flash.
+ * memcpy avoids depending on the alignment of the HTTP receive buffer. */
+static esp_err_t ota_validate_prefix(const uint8_t *image, size_t len) {
+  if (len < OTA_PREFIX_SIZE) {
+    return ESP_ERR_INVALID_SIZE;
+  }
+  esp_image_header_t header;
+  esp_image_segment_header_t segment;
+  esp_app_desc_t app;
+  memcpy(&header, image, sizeof(header));
+  memcpy(&segment, image + sizeof(header), sizeof(segment));
+  memcpy(&app, image + sizeof(header) + sizeof(segment), sizeof(app));
+  if (header.magic != ESP_IMAGE_HEADER_MAGIC || header.segment_count == 0 ||
+      header.segment_count > ESP_IMAGE_MAX_SEGMENTS ||
+      segment.data_len < sizeof(app) ||
+      app.magic_word != ESP_APP_DESC_MAGIC_WORD) {
+    return ESP_ERR_INVALID_STATE;
+  }
+#if CONFIG_PRODUCT_ANYPLAY || CONFIG_PRODUCT_DSPBOX_PRO
+  const esp_app_desc_t *running = esp_app_get_description();
+  if (!memchr(app.project_name, '\0', sizeof(app.project_name)) ||
+      strcmp(app.project_name, running->project_name) != 0) {
+    ESP_LOGE(TAG, "Firmware product does not match this device");
+    return ESP_ERR_INVALID_ARG;
+  }
+#endif
+  return ESP_OK;
+}
 
 /**
  * Validate an in-memory firmware image before writing to flash.
@@ -16,9 +51,9 @@ static const char *TAG = "ota";
  * (when the image indicates a hash is appended).
  */
 static esp_err_t ota_validate_image(const uint8_t *image, size_t len) {
-  if (len < sizeof(esp_image_header_t)) {
-    ESP_LOGE(TAG, "Image too small (%zu bytes)", len);
-    return ESP_ERR_INVALID_SIZE;
+  esp_err_t prefix_err = ota_validate_prefix(image, len);
+  if (prefix_err != ESP_OK) {
+    return prefix_err;
   }
 
   const esp_image_header_t *header = (const esp_image_header_t *)image;
@@ -142,6 +177,27 @@ static esp_err_t ota_buffered(httpd_req_t *req) {
  * Stream firmware directly to flash (original approach, used as fallback).
  */
 static esp_err_t ota_streaming(httpd_req_t *req) {
+  if (req->content_len < OTA_PREFIX_SIZE) {
+    return ESP_ERR_INVALID_SIZE;
+  }
+  uint8_t prefix[OTA_PREFIX_SIZE];
+  size_t received = 0;
+  while (received < sizeof(prefix)) {
+    int count = httpd_req_recv(req, (char *)prefix + received,
+                               sizeof(prefix) - received);
+    if (count == HTTPD_SOCK_ERR_TIMEOUT) {
+      continue;
+    }
+    if (count <= 0) {
+      return ESP_ERR_INVALID_SIZE;
+    }
+    received += count;
+  }
+  esp_err_t err = ota_validate_prefix(prefix, sizeof(prefix));
+  if (err != ESP_OK) {
+    return err;
+  }
+
   const esp_partition_t *ota_partition =
       esp_ota_get_next_update_partition(NULL);
   if (!ota_partition) {
@@ -150,14 +206,18 @@ static esp_err_t ota_streaming(httpd_req_t *req) {
   }
 
   esp_ota_handle_t ota_handle;
-  esp_err_t err = esp_ota_begin(ota_partition, OTA_SIZE_UNKNOWN, &ota_handle);
+  err = esp_ota_begin(ota_partition, req->content_len, &ota_handle);
   if (err != ESP_OK) {
     ESP_LOGE(TAG, "esp_ota_begin failed: %s", esp_err_to_name(err));
     return err;
   }
 
   char buf[1024];
-  size_t remaining = req->content_len;
+  if (esp_ota_write(ota_handle, prefix, sizeof(prefix)) != ESP_OK) {
+    esp_ota_abort(ota_handle);
+    return ESP_FAIL;
+  }
+  size_t remaining = req->content_len - sizeof(prefix);
   ESP_LOGI(TAG, "Receiving firmware via streaming (%zu bytes)...", remaining);
 
   while (remaining > 0) {
@@ -195,6 +255,9 @@ static esp_err_t ota_streaming(httpd_req_t *req) {
 }
 
 esp_err_t ota_start_from_http(httpd_req_t *req) {
+  if (req->content_len < OTA_PREFIX_SIZE) {
+    return ESP_ERR_INVALID_SIZE;
+  }
   // Try RAM-buffered OTA first (validates image before writing to flash).
   // Falls back to streaming if PSRAM is not available or too small.
   esp_err_t err = ota_buffered(req);
