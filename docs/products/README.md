@@ -4,6 +4,8 @@
 `100NF-LAB/airplay-esp32`，`upstream` 是 `rbouteiller/airplay-esp32`。
 源工程提交和 DSPBOX 0.7.8 未提交改动的快照见
 [迁移来源](../migration/sources.json)。源工程目录继续保留。
+本次交付的固件来源、校验值和软件验证范围见
+[2026-10-24 迁移验收记录](../migration/validation-2026-10-24.md)。
 
 | 项目 | AnyPlay | DSPBOX Pro |
 | --- | --- | --- |
