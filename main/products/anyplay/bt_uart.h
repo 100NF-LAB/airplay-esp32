@@ -1,0 +1,26 @@
+#pragma once
+
+#include "cJSON.h"
+#include "esp_err.h"
+#include <stdbool.h>
+#include <stdint.h>
+
+/* All HTTP calls are bounded cache/queue operations; never wait for UART. */
+esp_err_t bt_uart_init(void);
+bool bt_uart_enabled(void);
+/* Caller owns returned JSON. kind: status, devices, diagnostics, settings,
+ * operation. key: discovered/bonded, diagnostic section, or decimal host ID. */
+cJSON *bt_uart_get_cache(const char *kind, const char *key);
+/* Copies args, allocates host operation ID. action uses UART command names,
+ * plus settings.set and retry. No side effects on caller's JSON. */
+esp_err_t bt_uart_submit(const char *action, const cJSON *args, uint32_t *id);
+/* Nonblocking intent updates, safe from audio/RTSP callbacks. */
+void bt_uart_set_playing(bool playing);
+/* Track metadata only; UINT32_MAX denotes unknown. Never changes audio timing.
+ */
+void bt_uart_track_update(const char *title, bool has_progress,
+                          uint32_t position_ms, uint32_t duration_ms);
+void bt_uart_track_reset(void);
+void bt_uart_volume_changed(float airplay_db);
+/* Successful I2S writes publish output health without waiting for control. */
+void bt_uart_output_progress(uint32_t sample_rate, uint8_t slot_bits);
