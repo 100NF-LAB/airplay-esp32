@@ -6,6 +6,8 @@
 [迁移来源](../migration/sources.json)。源工程目录继续保留。
 迁移首轮（更名前）的固件来源、校验值和软件验证范围见
 [2026-10-24 迁移验收记录](../migration/validation-2026-10-24.md)。
+当前产品身份与最新本地包见
+[ANYPLAY Cube 型号身份与 main 合入验证](../migration/validation-anyplay-cube-2026-10-24.md)。
 重新打包后的源码提交、名称和校验值以对应包内的 `manifest.json` 为准。
 
 | 项目 | ANYPLAY Cube | DSPBOX Pro |
