@@ -1,6 +1,6 @@
 #include "product_runtime.h"
 #include "sdkconfig.h"
-#if defined(CONFIG_PRODUCT_ANYPLAY)
+#if defined(CONFIG_PRODUCT_ANYPLAY_CUBE)
 #include "bt_uart.h"
 #include "bt_output_policy.h"
 #endif
@@ -9,7 +9,7 @@
 #endif
 
 esp_err_t product_runtime_init(void) {
-#if defined(CONFIG_PRODUCT_ANYPLAY)
+#if defined(CONFIG_PRODUCT_ANYPLAY_CUBE)
   return bt_uart_init();
 #else
   return ESP_OK;
@@ -23,7 +23,7 @@ esp_err_t product_runtime_display_ready(void) {
 #endif
 }
 void product_volume_changed(float db) {
-#if defined(CONFIG_PRODUCT_ANYPLAY)
+#if defined(CONFIG_PRODUCT_ANYPLAY_CUBE)
   bt_output_policy_airplay_volume_changed(db);
   bt_uart_volume_changed(db);
 #else
@@ -31,14 +31,14 @@ void product_volume_changed(float db) {
 #endif
 }
 void product_set_local_mute(bool muted) {
-#if defined(CONFIG_PRODUCT_ANYPLAY)
+#if defined(CONFIG_PRODUCT_ANYPLAY_CUBE)
   bt_output_policy_set_local_mute(muted);
 #else
   (void)muted;
 #endif
 }
 void product_set_playing(bool playing) {
-#if defined(CONFIG_PRODUCT_ANYPLAY)
+#if defined(CONFIG_PRODUCT_ANYPLAY_CUBE)
   bt_uart_set_playing(playing);
 #else
   (void)playing;
@@ -46,7 +46,7 @@ void product_set_playing(bool playing) {
 }
 void product_track_update(const char *title, bool has_progress,
                           uint32_t position_ms, uint32_t duration_ms) {
-#if defined(CONFIG_PRODUCT_ANYPLAY)
+#if defined(CONFIG_PRODUCT_ANYPLAY_CUBE)
   bt_uart_track_update(title, has_progress, position_ms, duration_ms);
 #else
   (void)title;
@@ -56,12 +56,12 @@ void product_track_update(const char *title, bool has_progress,
 #endif
 }
 void product_track_reset(void) {
-#if defined(CONFIG_PRODUCT_ANYPLAY)
+#if defined(CONFIG_PRODUCT_ANYPLAY_CUBE)
   bt_uart_track_reset();
 #endif
 }
 void product_output_progress(uint32_t sample_rate, uint8_t slot_bits) {
-#if defined(CONFIG_PRODUCT_ANYPLAY)
+#if defined(CONFIG_PRODUCT_ANYPLAY_CUBE)
   bt_uart_output_progress(sample_rate, slot_bits);
 #else
   (void)sample_rate;
@@ -69,14 +69,14 @@ void product_output_progress(uint32_t sample_rate, uint8_t slot_bits) {
 #endif
 }
 int32_t product_output_gain_q15(int32_t normal_q15) {
-#if defined(CONFIG_PRODUCT_ANYPLAY)
+#if defined(CONFIG_PRODUCT_ANYPLAY_CUBE)
   return bt_output_policy_get_q15(normal_q15);
 #else
   return normal_q15;
 #endif
 }
 int32_t product_output_ramp_q15(int32_t current, int32_t target) {
-#if defined(CONFIG_PRODUCT_ANYPLAY)
+#if defined(CONFIG_PRODUCT_ANYPLAY_CUBE)
   return bt_output_policy_ramp_q15(current, target);
 #else
   if (current == target)
@@ -88,7 +88,7 @@ int32_t product_output_ramp_q15(int32_t current, int32_t target) {
 #endif
 }
 void product_output_report_q15(int32_t q15) {
-#if defined(CONFIG_PRODUCT_ANYPLAY)
+#if defined(CONFIG_PRODUCT_ANYPLAY_CUBE)
   bt_output_policy_report_applied_q15(q15);
 #else
   (void)q15;

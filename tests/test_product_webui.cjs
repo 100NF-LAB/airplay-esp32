@@ -33,7 +33,7 @@ class Element {
 }
 
 async function verifyProduct(product, capabilities) {
-  const displayName = product === 'anyplay' ? 'ANYPLAY Cube' : product === 'dspbox-pro' ? 'DSPBOX Pro' : 'AirPlay Receiver';
+  const displayName = product === 'anyplay-cube' ? 'ANYPLAY Cube' : product === 'dspbox-pro' ? 'DSPBOX Pro' : 'AirPlay Receiver';
   const elements = new Map(ids.map(id => [id, new Element()]));
   const requests = [], scripts = [], timers = [];
   let otaError = false;
@@ -45,7 +45,7 @@ async function verifyProduct(product, capabilities) {
     head: { appendChild(script) {
       if (!script.src) return;
       scripts.push(script.src);
-      assert.equal(product, 'anyplay', 'Only ANYPLAY Cube may request its script');
+      assert.equal(product, 'anyplay-cube', 'Only ANYPLAY Cube may request its script');
       vm.runInContext(fs.readFileSync(path.join(root, script.src.slice(1)), 'utf8'), context);
       script.onload();
     } },
@@ -86,14 +86,14 @@ async function verifyProduct(product, capabilities) {
   for (const script of inlineScripts(html)) vm.runInContext(script, context);
   await context.onload();
   // The independently loaded module queues polling rather than monopolizing load.
-  if (product === 'anyplay') await context.btPoll();
+  if (product === 'anyplay-cube') await context.btPoll();
   const urls = requests.map(r => r.url);
   const dspOnly = /^\/api\/(display\/|audio\/volume_protection|bt\/media_display)/;
   const anyOnly = /^\/api\/(audio\/sync|bt\/(status|devices|diagnostics|settings|action|operation))/;
-  assert.equal(urls.some(u => anyOnly.test(u)), product === 'anyplay');
+  assert.equal(urls.some(u => anyOnly.test(u)), product === 'anyplay-cube');
   assert.equal(urls.some(u => dspOnly.test(u)), product === 'dspbox-pro');
-  assert.equal(scripts.length, product === 'anyplay' ? 1 : 0);
-  assert.equal(elements.get('bt-card').hidden, product !== 'anyplay');
+  assert.equal(scripts.length, product === 'anyplay-cube' ? 1 : 0);
+  assert.equal(elements.get('bt-card').hidden, product !== 'anyplay-cube');
   assert.equal(elements.get('volume-protection-card').hidden, product !== 'dspbox-pro');
   assert.equal(elements.get('display-sleep-group').hidden, product !== 'dspbox-pro');
   assert.equal(elements.get('chan-group').style.display, product === 'dspbox-pro' ? 'none' : '');
@@ -120,7 +120,7 @@ async function verifyProduct(product, capabilities) {
     assetOverride = { webui_schema: undefined };
     assert.equal(await context.verifyProductAssets(), false);
   }
-  if (product === 'anyplay') {
+  if (product === 'anyplay-cube') {
     assert.equal(context.btState('connected'), 'Connected');
     context.cur = 'zh';
     assert.equal(context.btState('connected'), '已连接');
@@ -128,7 +128,7 @@ async function verifyProduct(product, capabilities) {
 }
 
 (async () => {
-  await verifyProduct('anyplay', { bt_transmitter: true, audio_sync: true });
+  await verifyProduct('anyplay-cube', { bt_transmitter: true, audio_sync: true });
   await verifyProduct('dspbox-pro', { bp1048: true, display: true, volume_protection: true });
   await verifyProduct('generic', {});
   console.log('Product WebUI passed: capability isolation, upstream controls, identity, bilingual Bluetooth and rejected OTA.');

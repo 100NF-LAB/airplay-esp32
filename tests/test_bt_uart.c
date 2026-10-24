@@ -25,8 +25,8 @@ static size_t strlcpy(char *destination, const char *source, size_t capacity) {
   return length;
 }
 
-#include "../main/products/anyplay/bt_output_policy.c"
-#include "../main/products/anyplay/bt_uart.c"
+#include "../main/products/anyplay_cube/bt_output_policy.c"
+#include "../main/products/anyplay_cube/bt_uart.c"
 
 struct host_queue { unsigned capacity, item_size, count; unsigned char *bytes; };
 static uint64_t host_time = 100000;

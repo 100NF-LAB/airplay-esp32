@@ -34,7 +34,7 @@ static esp_err_t ota_validate_prefix(const uint8_t *image, size_t len) {
       app.magic_word != ESP_APP_DESC_MAGIC_WORD) {
     return ESP_ERR_INVALID_STATE;
   }
-#if CONFIG_PRODUCT_ANYPLAY || CONFIG_PRODUCT_DSPBOX_PRO
+#if CONFIG_PRODUCT_ANYPLAY_CUBE || CONFIG_PRODUCT_DSPBOX_PRO
   const esp_app_desc_t *running = esp_app_get_description();
   if (!memchr(app.project_name, '\0', sizeof(app.project_name)) ||
       strcmp(app.project_name, running->project_name) != 0) {

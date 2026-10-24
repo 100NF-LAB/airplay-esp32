@@ -70,11 +70,11 @@ endif()
 
 # Product backends are exclusive and share only the runtime hook interface.
 list(APPEND SRC_FILES "products/product_runtime.c")
-if(CONFIG_PRODUCT_ANYPLAY)
+if(CONFIG_PRODUCT_ANYPLAY_CUBE)
     list(APPEND SRC_FILES
-        "products/anyplay/bt_uart.c"
-        "products/anyplay/bt_output_policy.c"
-        "products/anyplay/uart_frame.c")
+        "products/anyplay_cube/bt_uart.c"
+        "products/anyplay_cube/bt_output_policy.c"
+        "products/anyplay_cube/uart_frame.c")
 elseif(CONFIG_PRODUCT_DSPBOX_PRO AND CONFIG_BT_SOC_UART_ENABLE)
     list(APPEND SRC_FILES
         "products/dspbox_pro/bt_soc_uart.c"
@@ -86,7 +86,7 @@ endif()
 
 set( INC_DIRS
     "products"
-    "products/anyplay"
+    "products/anyplay_cube"
     "products/dspbox_pro"
     "." 
     "audio" 

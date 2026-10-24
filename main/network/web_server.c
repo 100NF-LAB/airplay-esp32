@@ -20,7 +20,7 @@
 #include "log_stream.h"
 #include "rtsp_server.h"
 #include "audio_output.h"
-#ifdef CONFIG_PRODUCT_ANYPLAY
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
 #include "bt_uart.h"
 #endif
 #include "esp_app_desc.h"
@@ -583,7 +583,7 @@ static bool json_int_in_range(const cJSON *v, int lo, int hi) {
          v->valueint >= lo && v->valueint <= hi;
 }
 
-#ifdef CONFIG_PRODUCT_ANYPLAY
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
 /* Bluetooth HTTP handlers only copy caches or queue work. They never wait for
  * the control UART, pairing, or a remote configuration operation. */
 static esp_err_t bt_json_response(httpd_req_t *req, const char *status,
@@ -1160,7 +1160,7 @@ static void product_metadata(cJSON *info) {
   cJSON_AddStringToObject(info, "airplay_version", UPSTREAM_VERSION);
   cJSON_AddNumberToObject(info, "webui_schema", 1);
   cJSON *capabilities = cJSON_AddObjectToObject(info, "capabilities");
-#ifdef CONFIG_PRODUCT_ANYPLAY
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
   cJSON_AddBoolToObject(capabilities, "bt_transmitter", true);
   cJSON_AddBoolToObject(capabilities, "audio_sync", true);
 #else
@@ -1219,7 +1219,7 @@ static esp_err_t brand_js_handler(httpd_req_t *req) {
   return err;
 }
 
-#ifdef CONFIG_PRODUCT_ANYPLAY
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
 static esp_err_t anyplay_js_handler(httpd_req_t *req) {
   return serve_spiffs_file(req, "/spiffs/www/anyplay.js",
                            "application/javascript");
@@ -2140,7 +2140,7 @@ esp_err_t web_server_start(uint16_t port) {
 #ifdef CONFIG_PRODUCT_DSPBOX_PRO
   config.max_uri_handlers += 2; // volume protection get/post
 #endif
-#ifdef CONFIG_PRODUCT_ANYPLAY
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
   config.max_uri_handlers += 10; // cached Bluetooth, sync and product script
 #endif
 #ifdef DAC_HAS_SUB_OFFSET
@@ -2189,7 +2189,7 @@ esp_err_t web_server_start(uint16_t port) {
                                       .handler = product_manifest_handler};
   httpd_register_uri_handler(s_server, &product_manifest_uri);
 
-#ifdef CONFIG_PRODUCT_ANYPLAY
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
   httpd_uri_t anyplay_js_uri = {
       .uri = "/anyplay.js", .method = HTTP_GET, .handler = anyplay_js_handler};
   httpd_register_uri_handler(s_server, &anyplay_js_uri);
@@ -2324,7 +2324,7 @@ esp_err_t web_server_start(uint16_t port) {
                                    .handler = language_post_handler};
   httpd_register_uri_handler(s_server, &language_post_uri);
 
-#ifdef CONFIG_PRODUCT_ANYPLAY
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
   httpd_uri_t audio_sync_get_uri = {.uri = "/api/audio/sync",
                                     .method = HTTP_GET,
                                     .handler = audio_sync_get_handler};

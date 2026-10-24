@@ -29,7 +29,7 @@ async function preview(product, port) {
   const browser = await chromium.launch({ headless: true });
   const reports = [];
   try {
-    for (const [index, product] of ['anyplay', 'dspbox-pro'].entries()) {
+    for (const [index, product] of ['anyplay-cube', 'dspbox-pro'].entries()) {
       const port = 8875 + index;
       const server = await preview(product, port);
       try {
@@ -49,7 +49,7 @@ async function preview(product, port) {
           assert(!/\?{3,}/.test(await page.locator('#panel-general').innerText()), 'Chinese translations must survive file encoding');
           await page.screenshot({ path: path.join(output, `${product}-${size}-general-zh.png`), fullPage: true, animations: 'disabled' });
           await page.getByRole('button', { name: '蓝牙', exact: true }).click();
-          if (product === 'anyplay') {
+          if (product === 'anyplay-cube') {
             await page.locator('#bt-online').filter({ hasText: '在线' }).waitFor();
             await page.getByText('诊断参数', { exact: true }).click();
           }
@@ -60,10 +60,10 @@ async function preview(product, port) {
           const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
           assert.equal(overflow, false, `${product} ${size}: horizontal overflow`);
           await page.getByRole('button', { name: 'Bluetooth', exact: true }).click();
-          if (product === 'anyplay') await page.locator('#bt-online').filter({ hasText: 'Online' }).waitFor();
+          if (product === 'anyplay-cube') await page.locator('#bt-online').filter({ hasText: 'Online' }).waitFor();
           assert(!/[\u4e00-\u9fff]/.test(await page.locator('#panel-bt').innerText()), 'Cached device controls must switch to English immediately');
           await page.screenshot({ path: path.join(output, `${product}-${size}-bluetooth-en.png`), fullPage: true, animations: 'disabled' });
-          if (product === 'anyplay') assert(!requests.some(p => /volume_protection|media_display|\/display\//.test(p)));
+          if (product === 'anyplay-cube') assert(!requests.some(p => /volume_protection|media_display|\/display\//.test(p)));
           else assert(!requests.some(p => /\/audio\/sync|\/bt\/(status|devices|diagnostics|action|operation|settings)/.test(p)));
           assert.deepEqual(errors, [], `${product} ${size}: browser errors`);
           reports.push({ product, size, viewport, horizontalOverflow: overflow, errors,

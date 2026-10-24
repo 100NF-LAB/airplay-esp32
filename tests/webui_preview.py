@@ -1,6 +1,6 @@
 """Local browser preview with simulated APIs; never connects to ESP hardware.
 
-python tests/webui_preview.py --product anyplay --port 8765
+python tests/webui_preview.py --product anyplay-cube --port 8765
 python tests/webui_preview.py --product dspbox-pro --port 8766
 """
 import argparse
@@ -14,10 +14,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--product", choices=("anyplay", "dspbox-pro", "generic"), required=True)
+    parser.add_argument("--product", choices=("anyplay-cube", "dspbox-pro", "generic"), required=True)
     parser.add_argument("--port", type=int, default=8765)
     args = parser.parse_args()
-    anyplay, dsp = args.product == "anyplay", args.product == "dspbox-pro"
+    anyplay, dsp = args.product == "anyplay-cube", args.product == "dspbox-pro"
     version_path = ROOT / "products" / args.product / "version.txt"
     version = version_path.read_text().strip() if version_path.exists() else "0.0.0"
     upstream = (ROOT / "version.txt").read_text().strip()

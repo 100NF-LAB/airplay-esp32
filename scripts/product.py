@@ -19,7 +19,7 @@ import sys
 from datetime import datetime, timezone
 
 ROOT = Path(__file__).resolve().parents[1]
-PRODUCTS = {"anyplay": "ANYPLAY Cube", "dspbox-pro": "DSPBOX Pro"}
+PRODUCTS = {"anyplay-cube": "ANYPLAY Cube", "dspbox-pro": "DSPBOX Pro"}
 IDF_VERSION = "5.5.5"
 PROTOCOL = "A2DP-UART/1.2"
 
@@ -114,7 +114,7 @@ def stage_assets(product, destination):
         else:
             entry.unlink()
     shutil.copytree(ROOT / "data", destination, dirs_exist_ok=True)
-    if product != "anyplay":
+    if product != "anyplay-cube":
         (destination / "www" / "anyplay.js").unlink(missing_ok=True)
     (destination / ".product-stage").touch()
     (destination / "www").mkdir(exist_ok=True)
@@ -252,7 +252,7 @@ def package(product, transmitter_manifest=None):
     validate_partition_table(by_offset[0x8000])
     if app_identity(by_offset[0x20000]) != (product, product_version(product)):
         raise ValueError("Application descriptor does not match package product/version")
-    if transmitter_manifest and product != "anyplay":
+    if transmitter_manifest and product != "anyplay-cube":
         raise ValueError("External transmitter bundles apply only to ANYPLAY Cube")
     output = ROOT / "dist" / f"{product}-{product_version(product)}"
     remove_generated(output, ROOT / "dist")
@@ -282,7 +282,7 @@ def package(product, transmitter_manifest=None):
                      "upgrade_preserves_nvs": True, "factory_overwrites_nvs": True,
                      "segments": [{"address": hex(address), "file": path.relative_to(output).as_posix()}
                                   for address, path in packaged_segments]})
-    if product == "anyplay":
+    if product == "anyplay-cube":
         metadata["transmitter_protocol"] = PROTOCOL
     if transmitter_manifest:
         metadata["transmitter"] = copy_transmitter(transmitter_manifest, output / "transmitter")

@@ -26,7 +26,7 @@ class ProductBuildTests(unittest.TestCase):
 
     def test_clean_cannot_delete_parent_or_source(self):
         parent = self.root / "build" / "products"
-        directory = parent / "anyplay"
+        directory = parent / "anyplay-cube"
         directory.mkdir(parents=True)
         with self.assertRaises(ValueError):
             product.remove_generated(parent, parent)
@@ -42,12 +42,12 @@ class ProductBuildTests(unittest.TestCase):
         (source / "anyplay.js").write_text("scan();", encoding="utf-8")
         (source / "index.html").write_text("shared", encoding="utf-8")
         (self.root / "version.txt").write_text("1.2.3\n")
-        for name, version in (("anyplay", "0.1.0"), ("dspbox-pro", "0.7.8")):
+        for name, version in (("anyplay-cube", "0.1.0"), ("dspbox-pro", "0.7.8")):
             directory = self.root / "products" / name
             directory.mkdir(parents=True)
             (directory / "version.txt").write_text(version)
         target = self.root / "build" / "product-data"
-        product.stage_assets("anyplay", target)
+        product.stage_assets("anyplay-cube", target)
         self.assertTrue((target / "www" / "anyplay.js").exists())
         (target / "www" / "old.txt").write_text("stale")
         product.stage_assets("dspbox-pro", target)
@@ -64,7 +64,7 @@ class ProductBuildTests(unittest.TestCase):
         target.mkdir()
         (target / "valuable.txt").write_text("preserve")
         with self.assertRaises(ValueError):
-            product.stage_assets("anyplay", target)
+            product.stage_assets("anyplay-cube", target)
         self.assertTrue((target / "valuable.txt").exists())
 
     def test_segments_must_skip_nvs_keys_and_cannot_overlap(self):

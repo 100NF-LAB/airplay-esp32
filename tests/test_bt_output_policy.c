@@ -7,7 +7,7 @@
  * target builds use the real acquire/release operations in the same source. */
 #define __atomic_load_n(pointer, order) (*(pointer))
 #define __atomic_store_n(pointer, value, order) (*(pointer) = (value))
-#include "../main/products/anyplay/bt_output_policy.c"
+#include "../main/products/anyplay_cube/bt_output_policy.c"
 
 static void test_mapping(void) {
   assert(bt_output_policy_airplay_to_avrcp(-144.0f) == 0);

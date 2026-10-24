@@ -88,7 +88,7 @@ static void reset_case(int streaming, const char *product) {
   memset(image_bytes, 0, sizeof(image_bytes));
   memset(written, 0, sizeof(written));
   memset(&running, 0, sizeof(running));
-  strcpy(running.project_name, "anyplay");
+  strcpy(running.project_name, "anyplay-cube");
   esp_image_header_t header = {.magic = ESP_IMAGE_HEADER_MAGIC,
                                .segment_count = 1};
   esp_image_segment_header_t segment = {.data_len = 480};
@@ -116,7 +116,7 @@ int main(void) {
   assert(offsetof(esp_app_desc_t, project_name) == 48);
   for (int stream = 0; stream <= 1; ++stream) {
     httpd_req_t req = {.content_len = sizeof(image_bytes)};
-    reset_case(stream, "anyplay");
+    reset_case(stream, "anyplay-cube");
     max_chunk = 1; /* App descriptor split over hundreds of receives. */
     assert(ota_start_from_http(&req) == ESP_OK);
     assert(begin_calls == 1 && end_calls == 1 && boot_calls == 1);
@@ -127,45 +127,49 @@ int main(void) {
     rejected(&req);
     reset_case(stream, "airplay2-receiver");
     rejected(&req);
+    reset_case(stream, "anyplay"); /* Old identity is not a Cube image. */
+    rejected(&req);
+    reset_case(stream, "anyplay-other"); /* Future models remain isolated. */
+    rejected(&req);
     reset_case(stream, "dspbox-pro");
     strcpy(running.project_name, "dspbox-pro");
     assert(ota_start_from_http(&req) == ESP_OK);
-    reset_case(stream, "anyplay");
+    reset_case(stream, "anyplay-cube");
     strcpy(running.project_name, "dspbox-pro");
     rejected(&req);
 
-    reset_case(stream, "anyplay");
+    reset_case(stream, "anyplay-cube");
     image_bytes[0] = 0;
     rejected(&req);
-    reset_case(stream, "anyplay");
+    reset_case(stream, "anyplay-cube");
     image_bytes[1] = 0;
     rejected(&req);
-    reset_case(stream, "anyplay");
+    reset_case(stream, "anyplay-cube");
     image_bytes[28] = image_bytes[29] = image_bytes[30] = image_bytes[31] = 0;
     rejected(&req);
-    reset_case(stream, "anyplay");
+    reset_case(stream, "anyplay-cube");
     image_bytes[32] = 0;
     rejected(&req);
-    reset_case(stream, "anyplay");
+    reset_case(stream, "anyplay-cube");
     memset(image_bytes + 80, 'a', 32); /* Unterminated name. */
     rejected(&req);
-    reset_case(stream, "anyplay");
+    reset_case(stream, "anyplay-cube");
     available = 120; /* Disconnected before full descriptor. */
     rejected(&req);
-    reset_case(stream, "anyplay");
+    reset_case(stream, "anyplay-cube");
     req.content_len = OTA_PREFIX_SIZE - 1;
     rejected(&req);
     req.content_len = sizeof(image_bytes);
-    reset_case(stream, "anyplay");
+    reset_case(stream, "anyplay-cube");
     no_partition = 1;
     rejected(&req);
-    reset_case(stream, "anyplay");
+    reset_case(stream, "anyplay-cube");
     write_fails = 1;
     assert(ota_start_from_http(&req) != ESP_OK);
     assert(begin_calls == 1 && abort_calls == 1 && boot_calls == 0);
   }
   httpd_req_t req = {.content_len = sizeof(image_bytes)};
-  reset_case(0, "anyplay");
+  reset_case(0, "anyplay-cube");
   image_bytes[23] = 1;
   image_bytes[511] = 1; /* Stub digest is zero: corrupt trailer is rejected. */
   rejected(&req);

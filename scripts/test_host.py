@@ -67,15 +67,15 @@ def main() -> int:
         cjson = cjson_directory(args.cjson)
         destination = ROOT / "build-host-tests"
         destination.mkdir(exist_ok=True)
-        common = [ROOT / "main", ROOT / "main/products", ROOT / "main/products/anyplay",
+        common = [ROOT / "main", ROOT / "main/products", ROOT / "main/products/anyplay_cube",
                   ROOT / "main/products/dspbox_pro"]
         tests = [
             ("test_bt_output_policy", common, [], []),
             ("test_bt_uart", [ROOT / "tests/bt_uart_host", *common, cjson],
-             [ROOT / "main/products/anyplay/uart_frame.c", cjson / "cJSON.c"], []),
+             [ROOT / "main/products/anyplay_cube/uart_frame.c", cjson / "cJSON.c"], []),
             ("test_runtime_volume_protection", common, [], []),
             ("test_ota", [ROOT / "tests/ota_host", ROOT / "main/network"], [],
-             ["-DCONFIG_PRODUCT_ANYPLAY=1"]),
+             ["-DCONFIG_PRODUCT_ANYPLAY_CUBE=1"]),
         ]
         suffix = ".exe" if os.name == "nt" else ""
         for name, includes, extra_sources, defines in tests:

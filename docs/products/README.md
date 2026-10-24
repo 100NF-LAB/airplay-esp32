@@ -10,7 +10,7 @@
 
 | 项目 | ANYPLAY Cube | DSPBOX Pro |
 | --- | --- | --- |
-| 产品 ID / 应用项目名 | `anyplay` | `dspbox-pro` |
+| 产品 ID / 应用项目名 | `anyplay-cube` | `dspbox-pro` |
 | 机器型号 / 显示名 | `ANYPLAY_Cube` / ANYPLAY Cube | `DSPBOX_Pro` / DSPBOX Pro |
 | 初始产品版本 | 0.1.0 | 0.7.8 |
 | 输出 | I2S，44.1 kHz | S/PDIF GPIO15，44.1 kHz |
@@ -24,9 +24,10 @@ OTA0 `0x20000/0x300000`、OTA1 `0x320000/0x300000`、SPIFFS
 [发送端协议与接线](anyplay/bluetooth-output.md)，BP1048 文档见
 [UART 协议](dspbox-pro/uart_protocol.md)。
 
-ANYPLAY Cube 原名 AnyPlay，产品 ID、应用项目名和发布标签前缀继续使用 `anyplay`，
-保持 OTA 身份兼容。新设备默认名称为 `ANYPLAY Cube`，配网热点为
-`ANYPLAY_Cube-Setup`；已保存在 NVS 中的设备名称继续保留。
+ANYPLAY Cube 原名 AnyPlay。每个 ANYPLAY 型号使用独立产品 ID、应用项目名和
+发布标签前缀；Cube 统一使用 `anyplay-cube`，为后续型号保留独立的 OTA 身份。
+新设备默认名称为 `ANYPLAY Cube`，配网热点为 `ANYPLAY_Cube-Setup`；
+已保存在 NVS 中的设备名称继续保留。
 
 ## 构建
 
@@ -39,8 +40,8 @@ git submodule update --init --recursive
 $env:IDF_TOOLS_PATH = 'C:\Espressif'
 . C:\esp\v5.5.5\esp-idf\export.ps1
 
-python scripts/product.py build anyplay --fresh
-python scripts/product.py package anyplay
+python scripts/product.py build anyplay-cube --fresh
+python scripts/product.py package anyplay-cube
 python scripts/product.py build dspbox-pro --fresh
 python scripts/product.py package dspbox-pro
 ```
@@ -79,7 +80,9 @@ python -m esptool --chip esp32s3 --port PORT write_flash '@upgrade-flash-args.tx
 已有自定义设备名优先于产品默认名称。
 
 迁移后应用 OTA 在擦写前校验固件产品身份；ANYPLAY Cube 与 DSPBOX Pro 不能互刷，
-旧 `airplay2-receiver` 通用镜像也会被拒绝。旧固件本身没有这项保护。
+旧 `airplay2-receiver` 通用镜像和迁移初期的 `anyplay` 身份镜像也会被拒绝。
+已使用旧 `anyplay` 身份固件的设备，首次改用 Cube 时通过分段烧录同时更新应用
+和 SPIFFS，保留 NVS；旧产品 OTA 身份与 Cube 不互相兼容。
 网页根据产品 ID 和 `webui_schema` 校验资源兼容性；单纯版本差异只在系统信息中提示，
 不阻止兼容的应用 OTA。页面协议或资源更新时同步升级 SPIFFS。
 
@@ -90,7 +93,7 @@ python -m esptool --chip esp32s3 --port PORT write_flash '@upgrade-flash-args.tx
 确需双板组合包时：
 
 ```powershell
-python scripts/product.py package anyplay --transmitter-manifest PATH_TO_MANIFEST
+python scripts/product.py package anyplay-cube --transmitter-manifest PATH_TO_MANIFEST
 ```
 
 外部清单须提供 `protocol`、`version`、`source.commit`（完整 40 位提交）、
@@ -125,7 +128,7 @@ git merge upstream/main
 ```
 
 解决冲突后运行测试、双产品干净构建及所需硬件回归，再将同步分支合入 `main`。
-产品版本按各自发布节奏更新，标签为 `anyplay-vX.Y.Z` 和 `dspbox-pro-vX.Y.Z`；
+产品版本按各自发布节奏更新，标签为 `anyplay-cube-vX.Y.Z` 和 `dspbox-pro-vX.Y.Z`；
 发布工作流要求标签版本与产品版本文件一致，且提交位于 `main` 历史中。
 上游 `v*` 标签继续用于上游流程，不能用作两款产品的发布标签。
 

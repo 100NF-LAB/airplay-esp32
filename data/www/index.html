@@ -625,14 +625,14 @@ async function initProductFeatures(){
   document.getElementById('display-sleep-group').hidden=!c.display;
   document.getElementById('bt-empty').style.display=(c.bp1048||c.bt_transmitter)?'none':'';
   if(c.bt_transmitter){
-    try{await loadProductModule('/anyplay.js');window.initAnyPlay();}
+    try{await loadProductModule('/anyplay.js');window.initAnyPlayCube();}
     catch(e){var notice=document.getElementById('assets-msg');notice.textContent=t('msg_assets_mismatch');notice.hidden=false;}
   }
   if(c.volume_protection)await loadVolProtect();
   if(c.display)await loadDisplaySleep();
   if(c.bp1048)await loadBtMediaDisplay();
 }
-window.onLangChange=function(){loadInfo();applyAmpLayout();if(window.onAnyPlayLangChange)window.onAnyPlayLangChange();};
+window.onLangChange=function(){loadInfo();applyAmpLayout();if(window.onAnyPlayCubeLangChange)window.onAnyPlayCubeLangChange();};
 window.onload=async function(){
   document.querySelectorAll('.tab').forEach(function(btn){
     btn.addEventListener('click',function(){showTab(btn.getAttribute('data-tab'));});

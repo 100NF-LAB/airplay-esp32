@@ -27,7 +27,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        product: [anyplay, dspbox-pro]
+        product: [anyplay-cube, dspbox-pro]
     steps:
       - uses: actions/checkout@v6
         with:
