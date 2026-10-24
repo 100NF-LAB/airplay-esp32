@@ -494,6 +494,8 @@ static void on_rtsp_event(rtsp_event_t event, const rtsp_event_data_t *data,
   STATE_LOCK();
 
   switch (event) {
+  case RTSP_EVENT_VOLUME:
+    break;
   case RTSP_EVENT_CLIENT_CONNECTED:
     s_display.state = DISPLAY_STATE_CONNECTED;
     memset(s_display.title, 0, sizeof(s_display.title));

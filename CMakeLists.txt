@@ -1,9 +1,8 @@
 # AirPlay 2 Receiver for ESP32
 cmake_minimum_required(VERSION 3.16)
 
-# Read firmware version from version.txt
-file(READ "${CMAKE_SOURCE_DIR}/version.txt" PROJECT_VER)
-string(STRIP "${PROJECT_VER}" PROJECT_VER)
+# Product identity and defaults are selected before ESP-IDF configures Kconfig.
+include(cmake/product.cmake)
 
 # Add components directory
 set(EXTRA_COMPONENT_DIRS "${CMAKE_SOURCE_DIR}/components")
@@ -26,7 +25,9 @@ if(NOT SDKCONFIG_DEFAULTS AND NOT DEFINED ENV{SDKCONFIG_DEFAULTS})
 endif()
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
-project(airplay2-receiver VERSION ${PROJECT_VER})
+project(${AIRPLAY_PROJECT_NAME} VERSION ${PROJECT_VER})
+
+include(cmake/product_validate.cmake)
 
 include(cmake/fix_usb_device_uac_platformio.cmake)
 
@@ -35,4 +36,16 @@ include(cmake/fix_usb_device_uac_platformio.cmake)
 #   - components/dac_tas57xx/ (HybridFlow DAC firmware)
 #   - components/display/     (ST7789 background image)
 # Flash firmware + SPIFFS together with: idf.py build flash
-spiffs_create_partition_image(storage "${CMAKE_SOURCE_DIR}/data" FLASH_IN_PROJECT)
+if(AIRPLAY_PRODUCT STREQUAL "generic")
+    spiffs_create_partition_image(storage "${CMAKE_SOURCE_DIR}/data" FLASH_IN_PROJECT)
+else()
+    # Staging is build-local and refreshed before every SPIFFS image generation.
+    set(_product_data "${CMAKE_BINARY_DIR}/product-data")
+    file(MAKE_DIRECTORY "${_product_data}")
+    add_custom_target(product_web_assets
+        COMMAND "${PYTHON}" "${CMAKE_SOURCE_DIR}/scripts/product.py"
+            stage-assets ${AIRPLAY_PRODUCT} --destination "${_product_data}"
+        VERBATIM)
+    spiffs_create_partition_image(storage "${_product_data}"
+        FLASH_IN_PROJECT DEPENDS product_web_assets)
+endif()

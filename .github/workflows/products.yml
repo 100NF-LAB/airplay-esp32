@@ -1,0 +1,49 @@
+name: Products
+
+on:
+  workflow_call:
+
+jobs:
+  host-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+      - name: Product host tests
+        run: |
+          python -m unittest discover -s tests -p 'test_*.py'
+          node --test tests/*.cjs
+
+  build:
+    needs: host-tests
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        product: [anyplay, dspbox-pro]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+      - name: Build and package ${{ matrix.product }}
+        uses: espressif/esp-idf-ci-action@v1
+        with:
+          esp_idf_version: v5.5.5
+          target: esp32s3
+          command: >
+            python scripts/test_host.py &&
+            python scripts/product.py build ${{ matrix.product }} --fresh &&
+            python scripts/product.py package ${{ matrix.product }}
+      - uses: actions/upload-artifact@v6
+        with:
+          name: product-${{ matrix.product }}
+          path: |
+            dist/*.zip
+            dist/*.zip.sha256

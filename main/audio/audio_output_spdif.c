@@ -36,6 +36,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "rtsp_server.h"
+#include "settings.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -128,6 +129,8 @@ static i2s_chan_handle_t tx_handle;
 static volatile bool flush_requested = false;
 static volatile int source_rate = 44100;
 static volatile bool resample_reinit_needed = false;
+static volatile audio_channel_mode_t channel_mode = AUDIO_CHANNEL_STEREO;
+static TaskHandle_t playback_task_handle = NULL;
 
 /* ── SPDIF encode buffer and write pointer ─────────────────────────────── */
 
@@ -163,6 +166,32 @@ static void apply_volume(int16_t *buf, size_t n) {
     buf[i] = (int16_t)(((int32_t)buf[i] * cur_q15) >> 15);
   }
 #endif
+}
+
+// Apply the selected channel mode to an interleaved stereo buffer (L,R,...).
+// LEFT/RIGHT route the chosen source channel to BOTH outputs so the selected
+// track is heard from both speakers; MONO plays the (L+R)/2 downmix on both
+// outputs; STEREO leaves the buffer untouched. The BMC encoder then places
+// the (possibly duplicated) samples behind the M (left) / W (right) preambles.
+static void apply_channel_mode(int16_t *buf, size_t frames) {
+  audio_channel_mode_t mode = channel_mode;
+  if (mode == AUDIO_CHANNEL_STEREO) {
+    return;
+  }
+  if (mode == AUDIO_CHANNEL_MONO) {
+    for (size_t i = 0; i < frames; i++) {
+      int16_t m = (int16_t)(((int32_t)buf[i * 2] + buf[i * 2 + 1]) / 2);
+      buf[i * 2] = m;
+      buf[i * 2 + 1] = m;
+    }
+    return;
+  }
+  size_t src = (mode == AUDIO_CHANNEL_RIGHT) ? 1 : 0;
+  for (size_t i = 0; i < frames; i++) {
+    int16_t s = buf[i * 2 + src];
+    buf[i * 2] = s;
+    buf[i * 2 + 1] = s;
+  }
 }
 
 /* ── SPDIF buffer init ─────────────────────────────────────────────────
@@ -252,6 +281,7 @@ static void playback_task(void *arg) {
         play_buf = resample_buf;
       }
       apply_volume(play_buf, play_samples * 2);
+      apply_channel_mode(play_buf, play_samples);
       led_audio_feed(play_buf, play_samples);
       spdif_write(play_buf, play_samples * 2 * sizeof(int16_t));
       taskYIELD();
@@ -267,6 +297,14 @@ static void playback_task(void *arg) {
 
 esp_err_t audio_output_init(void) {
   ESP_LOGI(TAG, "Initialising SPDIF output (amedes) on GPIO %d", SPDIF_DO_PIN);
+
+  /* Restore the persisted channel mode (Stereo/L/R/Mono from the web UI). */
+  uint8_t saved_mode;
+  if (settings_get_channel_mode(&saved_mode) == ESP_OK &&
+      saved_mode <= AUDIO_CHANNEL_MONO) {
+    channel_mode = (audio_channel_mode_t)saved_mode;
+    ESP_LOGI(TAG, "Loaded channel mode: %d", saved_mode);
+  }
 
   /* Pre-fill buffer with alternating M/W preambles */
   spdif_buf_init();
@@ -328,8 +366,17 @@ esp_err_t audio_output_init(void) {
 }
 
 void audio_output_start(void) {
+  if (playback_task_handle != NULL) {
+    return; // already running
+  }
   xTaskCreatePinnedToCore(playback_task, "spdif_play", 4096, NULL,
-                          AUDIO_PLAYBACK_TASK_PRIORITY, NULL, PLAYBACK_CORE);
+                          AUDIO_PLAYBACK_TASK_PRIORITY, &playback_task_handle,
+                          PLAYBACK_CORE);
+}
+
+void audio_output_stop(void) {
+  // S/PDIF playback task runs for the life of the firmware; stopping RTSP is
+  // enough to silence AirPlay. No task teardown (unlike the I2S A2DP path).
 }
 
 void audio_output_flush(void) {
@@ -360,4 +407,56 @@ bool audio_output_get_pipeline_us(int64_t *now_us, uint32_t *pipeline_us) {
 
 uint32_t audio_output_get_underruns(void) {
   return 0;
+}
+
+/* ── Channel mode ──────────────────────────────────────────────────────
+ * S/PDIF carries a fixed two-channel (L/R) stream; there is no DAC-side
+ * routing that could "lock" the mode the way a dual-amplifier TAS58xx
+ * setup does, so the mode is always user-selectable.                       */
+
+bool audio_output_channel_mode_locked(void) {
+  return false;
+}
+
+audio_channel_mode_t audio_output_cycle_channel_mode(void) {
+  if (audio_output_channel_mode_locked()) {
+    return channel_mode;
+  }
+  audio_channel_mode_t next;
+  switch (channel_mode) {
+  case AUDIO_CHANNEL_STEREO:
+    next = AUDIO_CHANNEL_LEFT;
+    break;
+  case AUDIO_CHANNEL_LEFT:
+    next = AUDIO_CHANNEL_RIGHT;
+    break;
+  case AUDIO_CHANNEL_RIGHT:
+    next = AUDIO_CHANNEL_MONO;
+    break;
+  default:
+    next = AUDIO_CHANNEL_STEREO;
+    break;
+  }
+  audio_output_set_channel_mode(next);
+  return next;
+}
+
+void audio_output_set_channel_mode(audio_channel_mode_t mode) {
+  if (audio_output_channel_mode_locked()) {
+    return;
+  }
+  if (mode > AUDIO_CHANNEL_MONO) {
+    mode = AUDIO_CHANNEL_STEREO;
+  }
+  channel_mode = mode;
+  settings_set_channel_mode((uint8_t)mode);
+  ESP_LOGI(TAG, "Channel mode: %s",
+           mode == AUDIO_CHANNEL_LEFT    ? "LEFT only"
+           : mode == AUDIO_CHANNEL_RIGHT ? "RIGHT only"
+           : mode == AUDIO_CHANNEL_MONO  ? "MONO (L+R)"
+                                         : "STEREO");
+}
+
+audio_channel_mode_t audio_output_get_channel_mode(void) {
+  return channel_mode;
 }

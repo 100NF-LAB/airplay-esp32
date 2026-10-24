@@ -1,123 +1,99 @@
 <!DOCTYPE html><html><head>
 <meta charset='UTF-8'>
 <meta name='viewport' content='width=device-width,initial-scale=1'>
-<title>EQ - AirPlay Receiver</title>
+<title data-i18n='eq_title'>EQ - AirPlay Receiver</title>
+<link rel='stylesheet' href='/theme.css'>
 <style>
-*{box-sizing:border-box;margin:0;padding:0}
-body{font-family:-apple-system,system-ui,sans-serif;background:linear-gradient(135deg,#1a1a2e 0%,#16213e 100%);min-height:100vh;padding:20px;color:#fff}
-.wrap{max-width:720px;margin:0 auto}
-.header{text-align:center;padding:20px 0}
-.header h1{font-size:24px;font-weight:600;margin-bottom:4px}
-.header p{color:#888;font-size:13px}
-.nav{text-align:center;margin-bottom:16px}
-.nav a{color:#e94560;text-decoration:none;font-size:13px}
-.card{background:rgba(255,255,255,0.05);backdrop-filter:blur(10px);border-radius:16px;padding:20px;margin-bottom:16px;border:1px solid rgba(255,255,255,0.1)}
-.card h2{font-size:16px;font-weight:600;margin-bottom:16px;color:#e94560}
+.wrap{max-width:720px}
 .eq-container{display:flex;gap:4px;justify-content:center;align-items:flex-end;height:280px;padding:10px 0}
 .eq-band{display:flex;flex-direction:column;align-items:center;flex:1;min-width:0}
-.eq-band .val{font-size:11px;color:#e94560;font-weight:600;margin-bottom:4px;min-height:16px;text-align:center}
-.eq-band input[type=range]{-webkit-appearance:none;appearance:none;writing-mode:vertical-lr;direction:rtl;width:28px;height:200px;background:transparent;cursor:pointer}
-.eq-band input[type=range]::-webkit-slider-runnable-track{width:4px;background:rgba(255,255,255,0.15);border-radius:2px}
-.eq-band input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:16px;height:16px;border-radius:50%;background:#e94560;margin-left:-6px;cursor:pointer}
-.eq-band input[type=range]::-moz-range-track{width:4px;background:rgba(255,255,255,0.15);border-radius:2px}
-.eq-band input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;background:#e94560;border:none;cursor:pointer}
-.eq-band .freq{font-size:10px;color:#888;margin-top:6px;text-align:center;white-space:nowrap}
+.eq-band .val{font-size:11px;color:var(--brand);font-weight:600;margin-bottom:4px;min-height:16px;text-align:center}
+.eq-band input[type=range]{-webkit-appearance:none;appearance:none;writing-mode:vertical-lr;direction:rtl;width:28px;height:200px;background:transparent;cursor:pointer;accent-color:var(--brand)}
+.eq-band input[type=range]::-webkit-slider-runnable-track{width:4px;background:var(--border);border-radius:2px}
+.eq-band input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:16px;height:16px;border-radius:50%;background:var(--brand);margin-left:-6px;cursor:pointer}
+.eq-band input[type=range]::-moz-range-track{width:4px;background:var(--border);border-radius:2px}
+.eq-band input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;background:var(--brand);border:none;cursor:pointer}
+.eq-band .freq{font-size:10px;color:var(--muted);margin-top:6px;text-align:center;white-space:nowrap}
 .eq-scale{display:flex;flex-direction:column;justify-content:space-between;margin:48px 6px 25px 0;padding:0}
-.eq-scale span{font-size:10px;color:#555;text-align:right;min-width:28px}
-.eq-actions{display:flex;gap:10px;margin-top:16px;flex-wrap:wrap}
-.btn{display:inline-block;padding:10px 16px;border:none;border-radius:8px;font-size:13px;font-weight:500;cursor:pointer;transition:all 0.2s}
-.btn-primary{background:#e94560;color:#fff}
-.btn-primary:hover{background:#d63850}
-.btn-secondary{background:rgba(255,255,255,0.1);color:#fff}
-.btn-secondary:hover{background:rgba(255,255,255,0.2)}
-.btn:disabled{opacity:0.5;cursor:not-allowed}
-.presets{margin-top:12px}
-.presets select{background:rgba(0,0,0,0.3);border:1px solid rgba(255,255,255,0.1);border-radius:8px;color:#fff;padding:8px 12px;font-size:13px;cursor:pointer;min-width:160px}
-.presets select option{background:#16213e}
-.msg{padding:8px;border-radius:6px;margin-top:10px;font-size:13px}
-.msg.ok{background:rgba(27,67,50,0.5)}
-.msg.err{background:rgba(92,26,26,0.5)}
-.msg.info{background:rgba(15,52,96,0.5)}
-.form-group{margin-bottom:14px}
-.form-group label{display:block;font-size:12px;color:#888;margin-bottom:6px}
-.slider-row{display:flex;align-items:center;gap:12px}
-.slider-row input[type=range]{flex:1;accent-color:#e94560}
-.slider-row span{font-size:13px;color:#888;min-width:60px;text-align:right}
-.hint{color:#888;font-size:12px;margin-top:6px}
-.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
-.tab{background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.1);border-radius:8px;color:#aaa;padding:8px 12px;font-size:12px;cursor:pointer}
-.tab.on{background:#e94560;border-color:#e94560;color:#fff}
-.form-group select{width:100%;background:rgba(0,0,0,0.3);border:1px solid rgba(255,255,255,0.1);border-radius:8px;color:#fff;padding:10px 12px;font-size:13px;cursor:pointer}
-.form-group select option{background:#16213e}
-</style></head><body>
-<div class='wrap'>
-<div class='header'><h1>Equalizer</h1><p id='eq-subtitle'>15-Band Parametric EQ</p></div>
-<div class='nav'><a href='/'>&#8592; Back to Settings</a></div>
-<div class='card' id='eq-card'><h2>EQ Bands</h2>
+.eq-scale span{font-size:10px;color:var(--muted);text-align:right;min-width:28px}
+.eq-actions{display:flex;gap:10px;margin-top:16px;flex-wrap:wrap;align-items:center}
+.presets{margin-top:0}
+.presets .select{min-width:160px;width:auto}
+#se-tabs,#ba-tabs{flex-wrap:wrap}
+#se-tabs .tab,#ba-tabs .tab{flex:0 0 auto;padding:8px 12px;font-size:12px;border:1px solid var(--border);background:var(--surface-2)}
+#se-tabs .tab.on,#ba-tabs .tab.on{background:var(--brand);border-color:var(--brand);color:#fff}
+</style>
+<script src='/lang.js'></script>
+</head><body>
+<div class='wrap wrap-wide'>
+<div class='lang-bar'><select id='lang-select' onchange='setLang(this.value)' class='lang-switch'><option value='zh'>中文</option><option value='en'>English</option></select></div>
+<div class='header'><h1 data-i18n='eq_header'>Equalizer</h1><p id='eq-subtitle' data-i18n='eq_subtitle_15band'>15-Band Parametric EQ</p></div>
+<div class='nav'><a href='/#general' data-i18n='nav_back_to_settings'>&#8592; Back to Settings</a></div>
+<div class='card' id='eq-card'><h2 data-i18n='eq_bands_title'>EQ Bands</h2>
 <div style='display:flex'>
 <div class='eq-scale'><span>+15</span><span>+7</span><span>0</span><span>-7</span><span>-15</span></div>
 <div class='eq-container' id='eq-sliders'></div>
 </div>
 <div class='eq-actions'>
-<button class='btn btn-primary' id='apply-btn' onclick='applyEQ()'>Apply</button>
-<button class='btn btn-secondary' onclick='flatEQ()'>Flat (Reset)</button>
+<button class='btn btn-primary' id='apply-btn' onclick='applyEQ()' data-i18n='btn_apply'>Apply</button>
+<button class='btn btn-secondary' onclick='flatEQ()' data-i18n='btn_flat_reset'>Flat (Reset)</button>
 <div class='presets'>
-<select id='preset-sel' onchange='loadPreset(this.value)'>
-<option value=''>-- Presets --</option>
-<option value='bass_boost'>Bass Boost</option>
-<option value='treble_boost'>Treble Boost</option>
-<option value='v_shape'>V-Shape</option>
-<option value='vocal'>Vocal Presence</option>
-<option value='loudness'>Loudness</option>
+<select class='select' id='preset-sel' onchange='loadPreset(this.value)'>
+<option value='' data-i18n='preset_placeholder'>-- Presets --</option>
+<option value='bass_boost' data-i18n='preset_bass_boost'>Bass Boost</option>
+<option value='treble_boost' data-i18n='preset_treble_boost'>Treble Boost</option>
+<option value='v_shape' data-i18n='preset_v_shape'>V-Shape</option>
+<option value='vocal' data-i18n='preset_vocal'>Vocal Presence</option>
+<option value='loudness' data-i18n='preset_loudness'>Loudness</option>
 </select></div>
 </div>
 <div id='eq-msg'></div>
 </div>
-<div class='card' id='sub-card' style='display:none'><h2>Subwoofer</h2>
-<div class='form-group'><label for='sub-level'>Sub Level</label>
+<div class='card' id='sub-card' style='display:none'><h2 data-i18n='sub_title'>Subwoofer</h2>
+<div class='form-group'><label for='sub-level' data-i18n='sub_level_label'>Sub Level</label>
 <div class='slider-row'><input type='range' id='sub-level' min='-15' max='15' step='1' value='0' oninput='document.getElementById("sub-db").textContent=(this.value>0?"+":"")+this.value+" dB"'>
 <span id='sub-db'>0 dB</span></div></div>
-<div class='form-group' id='xo-group' style='display:none'><label for='sub-xo'>Crossover</label>
+<div class='form-group' id='xo-group' style='display:none'><label for='sub-xo' data-i18n='sub_crossover_label'>Crossover</label>
 <div class='slider-row'><input type='range' id='sub-xo' min='0' max='400' step='10' value='0' oninput='xoLabel(this.value)'>
-<span id='xo-hz'>Off</span></div>
-<p class='hint'>Linkwitz-Riley 24 dB/oct. The sub is low-passed and the speakers are high-passed at this frequency. Moving it re-spaces the EQ bands below and resets them to flat.</p></div>
-<button class='btn btn-secondary' onclick='saveSub()'>Save Sub Settings</button>
+<span id='xo-hz' data-i18n='crossover_off'>Off</span></div>
+<p class='hint' data-i18n='hint_sub_xo'>Linkwitz-Riley 24 dB/oct. The sub is low-passed and the speakers are high-passed at this frequency. Moving it re-spaces the EQ bands below and resets them to flat.</p></div>
+<button class='btn btn-secondary' onclick='saveSub()' data-i18n='btn_save_sub'>Save Sub Settings</button>
 <div id='sub-msg'></div>
 </div>
-<div class='card' id='se-card' style='display:none'><h2>Per-Way EQ</h2>
+<div class='card' id='se-card' style='display:none'><h2 data-i18n='per_way_eq_title'>Per-Way EQ</h2>
 <div class='tabs' id='se-tabs'></div>
 <div style='display:flex'>
 <div class='eq-scale'><span>+15</span><span>+7</span><span>0</span><span>-7</span><span>-15</span></div>
 <div class='eq-container' id='se-sliders'></div>
 </div>
 <div class='eq-actions'>
-<button class='btn btn-primary' id='se-apply-btn' onclick='applySubEQ()'>Apply</button>
-<button class='btn btn-secondary' onclick='flatSubEQ()'>Reset</button>
+<button class='btn btn-primary' id='se-apply-btn' onclick='applySubEQ()' data-i18n='btn_apply'>Apply</button>
+<button class='btn btn-secondary' onclick='flatSubEQ()' data-i18n='btn_reset'>Reset</button>
 </div>
 <div id='se-eq-msg'></div>
 </div>
-<div class='card' id='ba-card' style='display:none'><h2>Bi-Amp Crossover</h2>
-<div class='form-group'><label for='ba-xo'>Woofer / Tweeter Crossover</label>
+<div class='card' id='ba-card' style='display:none'><h2 data-i18n='biamp_xo_title'>Bi-Amp Crossover</h2>
+<div class='form-group'><label for='ba-xo' data-i18n='ba_xo_label'>Woofer / Tweeter Crossover</label>
 <div class='slider-row'><input type='range' id='ba-xo' min='1500' max='4000' step='50' value='2500' oninput='document.getElementById("ba-xo-hz").textContent=this.value+" Hz"'>
 <span id='ba-xo-hz'>2500 Hz</span></div>
-<p class='hint'>Linkwitz-Riley 24 dB/oct. Each amplifier drives one speaker; the EQ band centres follow this frequency.</p></div>
-<div class='form-group'><label for='ba-swap'>Woofer Output</label>
-<select id='ba-swap'>
-<option value='0'>Channel A (woofer) / Channel B (tweeter)</option>
-<option value='1'>Channel B (woofer) / Channel A (tweeter)</option>
+<p class='hint' data-i18n='hint_biamp_xo'>Linkwitz-Riley 24 dB/oct. Each amplifier drives one speaker; the EQ band centres follow this frequency.</p></div>
+<div class='form-group'><label for='ba-swap' data-i18n='ba_swap_label'>Woofer Output</label>
+<select class='select' id='ba-swap'>
+<option value='0' data-i18n='ba_swap_option_a'>Channel A (woofer) / Channel B (tweeter)</option>
+<option value='1' data-i18n='ba_swap_option_b'>Channel B (woofer) / Channel A (tweeter)</option>
 </select></div>
-<button class='btn btn-secondary' onclick='saveBiamp()'>Save Crossover</button>
+<button class='btn btn-secondary' onclick='saveBiamp()' data-i18n='btn_save_crossover'>Save Crossover</button>
 <div id='ba-msg'></div>
 </div>
-<div class='card' id='ba-eq-card' style='display:none'><h2>Per-Driver EQ</h2>
+<div class='card' id='ba-eq-card' style='display:none'><h2 data-i18n='per_driver_eq_title'>Per-Driver EQ</h2>
 <div class='tabs' id='ba-tabs'></div>
 <div style='display:flex'>
 <div class='eq-scale'><span>+15</span><span>+7</span><span>0</span><span>-7</span><span>-15</span></div>
 <div class='eq-container' id='ba-sliders'></div>
 </div>
 <div class='eq-actions'>
-<button class='btn btn-primary' id='ba-apply-btn' onclick='applyBiampEQ()'>Apply</button>
-<button class='btn btn-secondary' onclick='flatBiampEQ()'>Reset</button>
+<button class='btn btn-primary' id='ba-apply-btn' onclick='applyBiampEQ()' data-i18n='btn_apply'>Apply</button>
+<button class='btn btn-secondary' onclick='flatBiampEQ()' data-i18n='btn_reset'>Reset</button>
 </div>
 <div id='ba-eq-msg'></div>
 </div></div>
@@ -126,6 +102,8 @@ var BANDS=15;
 var FREQS=[20,31.5,50,80,125,200,315,500,800,'1.25k','2k','3.15k','5k','8k','16k'];
 var gains=new Array(BANDS).fill(0);
 var dirty=false;
+var eqAvail=true;
+var eqMode='eq'; /* 'eq' | 'se' | 'biamp' */
 function fmtFreq(f){return typeof f==='number'?f+'':f;}
 function fmtGain(v){return (v>0?'+':'')+v;}
 function buildSliders(){
@@ -149,13 +127,13 @@ function wayFmtFreq(f){
   return f>=1000?(f/1000).toFixed(f>=10000?0:1)+'k':Math.round(f)+'';
 }
 function renderTabs(id,curves,current,onSelect){
-  var t=document.getElementById(id);t.innerHTML='';
+  var tEl=document.getElementById(id);tEl.innerHTML='';
   curves.forEach(function(c){
     var b=document.createElement('button');
     b.className='tab'+(c.key===current?' on':'');
-    b.textContent=c.label;
+    b.textContent=t(c.label);
     b.onclick=function(){onSelect(c.key);};
-    t.appendChild(b);
+    tEl.appendChild(b);
   });
 }
 function renderWaySliders(id,prefix,freqs,vals,onChange){
@@ -180,8 +158,8 @@ function renderWaySliders(id,prefix,freqs,vals,onChange){
 
 /* ---------- 2.1: sub level, crossover and the two 12-band curves ---------- */
 var SE_CURVES=[
-  {key:'sat',label:'Satellites',way:'high'},
-  {key:'sub',label:'Sub',way:'low'}
+  {key:'sat',label:'tab_satellites',way:'high'},
+  {key:'sub',label:'tab_sub',way:'low'}
 ];
 var seFreqs={low:[],high:[]};
 var seGains={sat:[],sub:[]};
@@ -190,7 +168,7 @@ var seBands=12;
 /* Below the firmware's minimum corner the crossover is off entirely. */
 var seXoMin=40;
 function xoLabel(v){
-  document.getElementById('xo-hz').textContent=v<seXoMin?'Off':v+' Hz';
+  document.getElementById('xo-hz').textContent=v<seXoMin?t('crossover_off'):v+' Hz';
 }
 function seWayOf(key){return key==='sub'?'low':'high';}
 function seRender(){
@@ -201,14 +179,22 @@ function seRender(){
       document.getElementById('se-apply-btn').disabled=false;
     });
 }
+/* Refresh the header subtitle from the active mode. The 15-band EQ card and
+   the per-way (2.1) card are mutually exclusive, so the subtitle text tracks
+   which one is shown. */
+function updateSubtitle(){
+  var s=document.getElementById('eq-subtitle');
+  if(eqMode==='biamp')s.textContent=t('eq_subtitle_biamp');
+  else if(eqMode==='se')s.textContent='';
+  else s.textContent=eqAvail?t('eq_subtitle_15band'):'';
+}
 /* With a crossover engaged the DAC runs a 12-band EQ per way instead of the
    shared 15-band one, so only one of the two cards is ever shown. */
-var eqAvail=true;
 function seApplyMode(active){
+  eqMode=active?'se':'eq';
   document.getElementById('eq-card').style.display=(active||!eqAvail)?'none':'';
   document.getElementById('se-card').style.display=active?'':'none';
-  document.getElementById('eq-subtitle').textContent=
-    active?'':(eqAvail?'15-Band Parametric EQ':'');
+  updateSubtitle();
   if(active){seRender();}
 }
 function seLoad(d){
@@ -242,10 +228,10 @@ async function applySubEQ(){
       headers:{'Content-Type':'application/json'},
       body:JSON.stringify({gains:g})});
     var d=await r.json();
-    if(d.success){bamsg('se-eq-msg','EQ applied','ok');}
-    else{bamsg('se-eq-msg',d.error||'Failed','err');
+    if(d.success){bamsg('se-eq-msg',t('msg_eq_applied'),'ok');}
+    else{bamsg('se-eq-msg',d.error||t('msg_failed'),'err');
       document.getElementById('se-apply-btn').disabled=false;}}
-  catch(e){bamsg('se-eq-msg','Error applying EQ','err');
+  catch(e){bamsg('se-eq-msg',t('eq_err_applying'),'err');
     document.getElementById('se-apply-btn').disabled=false;}
 }
 function flatSubEQ(){
@@ -260,12 +246,12 @@ async function saveSub(){
   if(hasXo){body.crossover=Number.parseFloat(xo.value);}
   try{var r=await fetch('/api/audio/sub',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     var d=await r.json();
-    if(d.success){submsg('Saved','ok');
+    if(d.success){submsg(t('eq_saved'),'ok');
       /* The firmware only re-spaces and flattens the bands when the corner
          actually moves, so redraw from what it reports. */
       if(hasXo){seLoad(Object.assign({bands:seBands},d));}}
-    else{submsg(d.error||'Failed','err');}}
-  catch(e){submsg('Error saving sub settings','err');}
+    else{submsg(d.error||t('msg_failed'),'err');}}
+  catch(e){submsg(t('eq_err_saving_sub'),'err');}
 }
 function updateSliders(){
   for(var i=0;i<BANDS;i++){
@@ -299,9 +285,9 @@ async function applyEQ(){
   document.getElementById('apply-btn').disabled=true;
   try{var r=await fetch('/api/eq',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({gains:gains})});
     var d=await r.json();
-    if(d.success){msg('EQ applied','ok');dirty=false;}
-    else{msg(d.error||'Failed','err');document.getElementById('apply-btn').disabled=false;}}
-  catch(e){msg('Error applying EQ','err');document.getElementById('apply-btn').disabled=false;}
+    if(d.success){msg(t('msg_eq_applied'),'ok');dirty=false;}
+    else{msg(d.error||t('msg_failed'),'err');document.getElementById('apply-btn').disabled=false;}}
+  catch(e){msg(t('eq_err_applying'),'err');document.getElementById('apply-btn').disabled=false;}
 }
 function flatEQ(){
   gains=new Array(BANDS).fill(0);updateSliders();
@@ -323,10 +309,10 @@ function loadPreset(name){
 
 /* ---------- Bi-amp: one crossover plus four 12-band curves ---------- */
 var BA_CURVES=[
-  {key:'l_low',label:'Left Woofer',way:'low'},
-  {key:'l_high',label:'Left Tweeter',way:'high'},
-  {key:'r_low',label:'Right Woofer',way:'low'},
-  {key:'r_high',label:'Right Tweeter',way:'high'}
+  {key:'l_low',label:'tab_left_woofer',way:'low'},
+  {key:'l_high',label:'tab_left_tweeter',way:'high'},
+  {key:'r_low',label:'tab_right_woofer',way:'low'},
+  {key:'r_high',label:'tab_right_tweeter',way:'high'}
 ];
 var baBands=12;
 var baFreqs={low:[],high:[]};
@@ -357,13 +343,13 @@ async function loadBiamp(){
     var d=await r.json();
     if(!d.success||!d.active)return;
     /* Bi-amp replaces the shared 15-band EQ and the sub controls. */
+    eqMode='biamp';
     document.getElementById('eq-card').style.display='none';
     document.getElementById('sub-card').style.display='none';
     document.getElementById('se-card').style.display='none';
     document.getElementById('ba-card').style.display='';
     document.getElementById('ba-eq-card').style.display='';
-    document.getElementById('eq-subtitle').textContent=
-      'Bi-Amp: 2-Way Active Crossover';
+    updateSubtitle();
     baBands=d.bands||12;
     var x=document.getElementById('ba-xo');
     x.min=d.xo_min;x.max=d.xo_max;x.value=d.crossover;
@@ -387,7 +373,7 @@ async function saveBiamp(){
   try{var r=await fetch('/api/audio/biamp',{method:'POST',
       headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     var d=await r.json();
-    if(d.success){bamsg('ba-msg','Saved','ok');
+    if(d.success){bamsg('ba-msg',t('eq_saved'),'ok');
       /* The firmware only re-spaces and flattens the bands when the corner
          actually moves, so redraw from what it reports. */
       if(d.freqs_low){baFreqs.low=d.freqs_low;}
@@ -397,8 +383,8 @@ async function saveBiamp(){
       });
       baRender();
       document.getElementById('ba-apply-btn').disabled=true;}
-    else{bamsg('ba-msg',d.error||'Failed','err');}}
-  catch(e){bamsg('ba-msg','Error saving crossover','err');}
+    else{bamsg('ba-msg',d.error||t('msg_failed'),'err');}}
+  catch(e){bamsg('ba-msg',t('eq_err_saving_crossover'),'err');}
 }
 async function applyBiampEQ(){
   document.getElementById('ba-apply-btn').disabled=true;
@@ -407,10 +393,10 @@ async function applyBiampEQ(){
       headers:{'Content-Type':'application/json'},
       body:JSON.stringify({gains:g})});
     var d=await r.json();
-    if(d.success){bamsg('ba-eq-msg','EQ applied','ok');}
-    else{bamsg('ba-eq-msg',d.error||'Failed','err');
+    if(d.success){bamsg('ba-eq-msg',t('msg_eq_applied'),'ok');}
+    else{bamsg('ba-eq-msg',d.error||t('msg_failed'),'err');
       document.getElementById('ba-apply-btn').disabled=false;}}
-  catch(e){bamsg('ba-eq-msg','Error applying EQ','err');
+  catch(e){bamsg('ba-eq-msg',t('eq_err_applying'),'err');
     document.getElementById('ba-apply-btn').disabled=false;}
 }
 function flatBiampEQ(){
@@ -418,6 +404,14 @@ function flatBiampEQ(){
   baRender();
   document.getElementById('ba-apply-btn').disabled=false;
 }
+/* A live language switch must refresh the JS-built tab labels and the
+   subtitle, which applyI18n does not touch. Slider values live in the gain
+   arrays, so re-rendering them is lossless. */
+window.onLangChange=function(){
+  updateSubtitle();
+  if(document.getElementById('se-card').style.display!=='none')seRender();
+  if(document.getElementById('ba-eq-card').style.display!=='none')baRender();
+};
 window.onload=async function(){
   buildSliders();
   await loadEQ();

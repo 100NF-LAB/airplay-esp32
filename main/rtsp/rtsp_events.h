@@ -15,6 +15,7 @@ typedef enum {
   RTSP_EVENT_PAUSED,
   RTSP_EVENT_DISCONNECTED,
   RTSP_EVENT_METADATA,
+  RTSP_EVENT_VOLUME,
 } rtsp_event_t;
 
 // ============================================================================
@@ -40,6 +41,9 @@ typedef struct {
 
 typedef union {
   rtsp_metadata_t metadata; // Valid when event == RTSP_EVENT_METADATA
+  struct {
+    uint8_t volume_percent; // 0..100, linear (matches AirPlay slider)
+  } volume;                 // Valid when event == RTSP_EVENT_VOLUME
 } rtsp_event_data_t;
 
 /**

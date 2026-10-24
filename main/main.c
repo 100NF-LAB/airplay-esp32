@@ -1,6 +1,7 @@
 #include "audio_output.h"
 #include "audio_receiver.h"
 #include "buttons.h"
+#include "product_runtime.h"
 #include "spiram_task.h"
 #include "display.h"
 #include "dns_server.h"
@@ -78,7 +79,8 @@ static void start_airplay_services(void) {
   playback_control_set_source(PLAYBACK_SOURCE_AIRPLAY);
   ESP_LOGI(TAG, "AirPlay ready");
 }
-#ifdef CONFIG_BT_A2DP_ENABLE
+
+#if defined(CONFIG_BT_A2DP_ENABLE) || defined(CONFIG_BT_SOC_UART_ENABLE)
 static void stop_airplay_services(void) {
   if (!s_airplay_started) {
     return;
@@ -92,6 +94,25 @@ static void stop_airplay_services(void) {
   s_airplay_started = false;
   playback_control_set_source(PLAYBACK_SOURCE_NONE);
   ESP_LOGI(TAG, "AirPlay stopped");
+}
+
+#endif
+
+#ifdef CONFIG_BT_SOC_UART_ENABLE
+#include "power_save.h"
+
+void system_power_save_enter(void) {
+  ESP_LOGI(TAG, "SoC power-save: stop AirPlay / WiFi / LED");
+  stop_airplay_services();
+  wifi_stop();
+  led_set_power_save(true);
+}
+
+void system_power_save_leave(void) {
+  ESP_LOGI(TAG, "SoC power-save leave: restore WiFi / LED");
+  led_set_power_save(false);
+  wifi_init_apsta(NULL, NULL);
+  // AirPlay restarts via network_monitor_task once STA has an IP.
 }
 #endif
 
@@ -218,6 +239,7 @@ void app_main(void) {
   }
   ESP_ERROR_CHECK(ret);
   ESP_ERROR_CHECK(settings_init());
+  ESP_ERROR_CHECK(product_runtime_init());
 #ifdef CONFIG_DAC_TAS57XX
   // Load persisted sub level offset (pre-init safe; applied on first volume).
   float sub_off;
@@ -276,6 +298,13 @@ void app_main(void) {
     ESP_LOGE(TAG, "Board init failed: %s", esp_err_to_name(err));
   }
 
+  // Set the independent product version before the first boot-splash render.
+#ifdef FIRMWARE_VERSION
+  display_set_firmware_version(FIRMWARE_VERSION);
+#else
+  display_set_firmware_version("0.0");
+#endif
+
   // Pass the board-owned bus to the display so it reuses it rather than
   // creating a duplicate bus on the same pins.
 #if defined(CONFIG_DISPLAY_BUS_SPI)
@@ -287,6 +316,16 @@ void app_main(void) {
   // Initialize LVGL-dependent board resources (e.g., touch input) after
   // display/LVGL port is ready.
   iot_board_init_lvgl_resources();
+
+#ifdef CONFIG_BT_SOC_UART_ENABLE
+  // External Bluetooth SoC (BP1048) over UART: boot-probes the SoC (fatal OLED
+  // if offline), prefers USB>AUX>BT once, then polls status/media; also
+  // registers DAC volume ops and AirPlay S/PDIF coexistence. Must run after
+  // display_init() and before start_airplay_services().
+  if (product_runtime_display_ready() != ESP_OK) {
+    ESP_LOGE(TAG, "BP1048 UART init failed");
+  }
+#endif
 
   // Try ethernet first
   bool eth_available = false;

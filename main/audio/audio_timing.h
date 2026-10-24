@@ -36,6 +36,9 @@ typedef struct {
   // survives audio_timing_reset() because it is stream configuration, not
   // playback state.
   uint32_t playout_latency_samples;
+  // Manual offset applied to the audible playout deadline. Positive = later.
+  // Snapshotted by the playback task so the gates and servo use one value.
+  int32_t sync_offset_ms;
   // Counts played frames so the periodic playout report can be rate-limited.
   uint32_t playout_reports;
   // RTP continuity tracking.  expected_rtp is the timestamp the NEXT frame

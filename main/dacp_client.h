@@ -46,6 +46,11 @@ void dacp_set_session(const char *dacp_id, const char *active_remote,
 void dacp_clear_session(void);
 
 /**
+ * Send pause command to the AirPlay client (not a toggle).
+ */
+void dacp_send_pause(void);
+
+/**
  * Send play/pause toggle command to the AirPlay client.
  */
 void dacp_send_playpause(void);

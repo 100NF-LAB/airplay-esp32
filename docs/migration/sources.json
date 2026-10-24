@@ -1,0 +1,28 @@
+{
+  "upstream": "https://github.com/rbouteiller/airplay-esp32",
+  "target_base": "811d5f8af750096683dcec7c95d1cbc08c2f7601",
+  "sources": [
+    {
+      "product": "AnyPlay",
+      "source_directory": "E:\\Coding\\airplay-esp32-bt",
+      "head": "c79c4817aec2512598cee95685e7c860f8bb7890",
+      "working_files": {}
+    },
+    {
+      "product": "DSPBOX Pro",
+      "source_directory": "E:\\Coding\\airplay-esp32",
+      "head": "61143fef26c9bbda129310cf98c5a491919829d1",
+      "working_files": {
+        "CHANGELOG.md": "f0ab8a5b74c4a23c420a4589eb56f313f0d6432960f69ffa28b22131f063fd52",
+        "data/www/index.html": "32119c6bbf749e80327c562350b0203da0ca10cfe70ea27bf5f8a1f8b90edd48",
+        "data/www/lang.js": "56ba82705c86e7e5f01ffa23bca65bb3bc41b01758f14a27794975b26dec0091",
+        "main/bt_soc_uart.c": "b7138d317ac1351a3a99d213d07d6c42302ff436e785c77d8763a87664c144f6",
+        "main/network/web_server.c": "eed999ea9d824b52424144e6cfaace696abaee1d0fa43c83e125ddb22c119097",
+        "main/settings.c": "db4399e6881c43364662ad145dbaff78f10c50b9bb628348ba1d94241a04d9a6",
+        "main/settings.h": "827be4ad3b14ec167cf67e5860d763b435d149d82533f4e52ca68ec81159d403"
+      },
+      "patch": "dspbox-pro-0.7.8-working.patch",
+      "patch_sha256": "e42fa747a15df7c9ad9fd79f0e72df8d5d86c97a5f8e9374836554fe0d2c3f48"
+    }
+  ]
+}

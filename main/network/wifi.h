@@ -37,12 +37,27 @@ bool wifi_is_connected(void);
 esp_err_t wifi_get_ip_str(char *ip_str, size_t len);
 
 /**
- * Scan for available WiFi networks
- * @param ap_list Output array of AP info (caller must free)
- * @param ap_count Output: number of APs found
- * @return ESP_OK on success
+ * Scan for available WiFi networks (non-blocking / poll).
+ *
+ * SoftAP clients drop during an all-channel scan, so this must not block the
+ * HTTP worker waiting for RF to finish. Call repeatedly:
+ *   - with refresh=true (or no cached results) starts a scan → *scanning=true
+ *   - while RF scan runs → *scanning=true, *ap_list=NULL
+ *   - when done → *scanning=false and *ap_list is a malloc'd copy of the
+ *     cached list (caller frees; may be NULL with *ap_count==0)
+ *
+ * Results stay cached until the next refresh so SoftAP clients can reconnect
+ * and fetch them without kicking off another scan.
+ *
+ * @return ESP_OK, or an error if starting the scan failed
  */
-esp_err_t wifi_scan(wifi_ap_record_t **ap_list, uint16_t *ap_count);
+esp_err_t wifi_scan_poll(bool refresh, bool *scanning,
+                         wifi_ap_record_t **ap_list, uint16_t *ap_count);
+
+/**
+ * Get SoftAP IPv4 address as string (normally 192.168.4.1).
+ */
+esp_err_t wifi_get_ap_ip_str(char *ip_str, size_t len);
 
 /**
  * Disconnect and stop WiFi

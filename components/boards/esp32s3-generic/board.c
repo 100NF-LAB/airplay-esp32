@@ -9,18 +9,20 @@
 #include "iot_board.h"
 
 #include "driver/gpio.h"
+#include "driver/i2c_master.h"
 #include "esp_log.h"
 
 static const char TAG[] = "ESP32S3-Generic";
 
 static bool s_board_initialized = false;
 
-#ifdef CONFIG_MUTE_GPIO
-static esp_err_t init_mute_gpio(void) {
-  if (CONFIG_MUTE_GPIO < 0) {
-    return ESP_OK;
-  }
+// I2C master bus for the display, created on demand when an I2C display is
+// enabled. Handed to display_init() via iot_board_get_handle() so the u8g2
+// backend borrows it instead of creating a duplicate bus.
+static i2c_master_bus_handle_t s_i2c_disp_bus_handle = NULL;
 
+#if defined(CONFIG_MUTE_GPIO) && CONFIG_MUTE_GPIO >= 0
+static esp_err_t init_mute_gpio(void) {
   gpio_config_t io_conf = {
       .pin_bit_mask = (1ULL << CONFIG_MUTE_GPIO),
       .mode = GPIO_MODE_OUTPUT,
@@ -53,8 +55,12 @@ bool iot_board_is_init(void) {
 }
 
 board_res_handle_t iot_board_get_handle(int id) {
-  (void)id;
-  return NULL;
+  switch (id) {
+  case BOARD_I2C_DISP_ID:
+    return (board_res_handle_t)s_i2c_disp_bus_handle;
+  default:
+    return NULL;
+  }
 }
 
 esp_err_t iot_board_init(void) {
@@ -63,10 +69,34 @@ esp_err_t iot_board_init(void) {
     return ESP_OK;
   }
 
-#ifdef CONFIG_MUTE_GPIO
+#if defined(CONFIG_MUTE_GPIO) && CONFIG_MUTE_GPIO >= 0
   esp_err_t err = init_mute_gpio();
   if (err != ESP_OK) {
     return err;
+  }
+#endif
+
+#if defined(CONFIG_DISPLAY_ENABLED) && defined(CONFIG_DISPLAY_BUS_I2C)
+  // Bring up the I2C bus for the display from the Kconfig pins. display_init()
+  // is handed this handle and borrows it (the u8g2 HAL adds the OLED device
+  // onto the shared bus) rather than creating a duplicate bus on the same
+  // pins.
+  i2c_master_bus_config_t disp_i2c_cfg = {
+      .i2c_port = 0,
+      .sda_io_num = CONFIG_DISPLAY_I2C_SDA,
+      .scl_io_num = CONFIG_DISPLAY_I2C_SCL,
+      .clk_source = I2C_CLK_SRC_DEFAULT,
+      .glitch_ignore_cnt = 7,
+      .flags.enable_internal_pullup = true,
+  };
+  esp_err_t i2c_err = i2c_new_master_bus(&disp_i2c_cfg, &s_i2c_disp_bus_handle);
+  if (i2c_err != ESP_OK) {
+    ESP_LOGW(TAG, "Display I2C bus init failed: %s (display unavailable)",
+             esp_err_to_name(i2c_err));
+    s_i2c_disp_bus_handle = NULL;
+  } else {
+    ESP_LOGI(TAG, "Display I2C bus: sda=%d scl=%d", CONFIG_DISPLAY_I2C_SDA,
+             CONFIG_DISPLAY_I2C_SCL);
   }
 #endif
 
@@ -76,6 +106,12 @@ esp_err_t iot_board_init(void) {
 }
 
 esp_err_t iot_board_deinit(void) {
+#if defined(CONFIG_DISPLAY_ENABLED) && defined(CONFIG_DISPLAY_BUS_I2C)
+  if (s_i2c_disp_bus_handle != NULL) {
+    i2c_del_master_bus(s_i2c_disp_bus_handle);
+    s_i2c_disp_bus_handle = NULL;
+  }
+#endif
   s_board_initialized = false;
   return ESP_OK;
 }

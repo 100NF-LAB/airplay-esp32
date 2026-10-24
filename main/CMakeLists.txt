@@ -68,7 +68,26 @@ if(CONFIG_ETH_W5500_ENABLED)
     list(APPEND SRC_FILES "network/ethernet.c")
 endif()
 
+# Product backends are exclusive and share only the runtime hook interface.
+list(APPEND SRC_FILES "products/product_runtime.c")
+if(CONFIG_PRODUCT_ANYPLAY)
+    list(APPEND SRC_FILES
+        "products/anyplay/bt_uart.c"
+        "products/anyplay/bt_output_policy.c"
+        "products/anyplay/uart_frame.c")
+elseif(CONFIG_PRODUCT_DSPBOX_PRO AND CONFIG_BT_SOC_UART_ENABLE)
+    list(APPEND SRC_FILES
+        "products/dspbox_pro/bt_soc_uart.c"
+        "products/dspbox_pro/gbk_utf8.c")
+endif()
+if(CONFIG_BT_UART_ENABLED AND CONFIG_BT_SOC_UART_ENABLE)
+    message(FATAL_ERROR "Both product UART backends cannot be enabled")
+endif()
+
 set( INC_DIRS
+    "products"
+    "products/anyplay"
+    "products/dspbox_pro"
     "." 
     "audio" 
     "rtsp" 
@@ -85,6 +104,7 @@ set( DEPS
     esp_event
     esp_ringbuf
     esp_driver_i2s
+    esp_driver_uart
     esp_timer
     esp_http_server
     esp_http_client

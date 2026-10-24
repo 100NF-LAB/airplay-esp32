@@ -294,6 +294,10 @@ void dacp_clear_session(void) {
   ESP_LOGD(TAG, "DACP session cleared");
 }
 
+void dacp_send_pause(void) {
+  send_dacp_request("pause");
+}
+
 void dacp_send_playpause(void) {
   send_dacp_request("playpause");
 }

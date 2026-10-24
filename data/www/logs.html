@@ -1,36 +1,37 @@
 <!DOCTYPE html><html><head>
 <meta charset='UTF-8'>
 <meta name='viewport' content='width=device-width,initial-scale=1'>
-<title>System Logs</title>
+<title data-i18n='logs_title'>System Logs</title>
+<link rel='stylesheet' href='/theme.css'>
 <style>
-*{box-sizing:border-box;margin:0;padding:0}
-body{font-family:-apple-system,system-ui,sans-serif;background:#0d1117;color:#c9d1d9;height:100vh;display:flex;flex-direction:column;overflow:hidden}
-.toolbar{background:#161b22;padding:10px 16px;display:flex;align-items:center;gap:12px;border-bottom:1px solid #30363d}
-.toolbar h1{font-size:16px;font-weight:600;flex:1}
-.toolbar a{color:#58a6ff;text-decoration:none;font-size:13px}
-.dot{width:10px;height:10px;border-radius:50%;background:#f85149}
-.dot.ok{background:#3fb950}
-.btn-sm{padding:6px 12px;border:1px solid #30363d;border-radius:6px;background:#21262d;color:#c9d1d9;font-size:12px;cursor:pointer}
-.btn-sm:hover{background:#30363d}
-#log{flex:1;min-height:0;overflow-y:auto;padding:12px 16px;font-family:'SF Mono',Consolas,monospace;font-size:12px;line-height:1.6;white-space:pre-wrap;word-break:break-all}
-.a30{color:#484f58}.a31{color:#f85149}.a32{color:#3fb950}.a33{color:#d29922}.a34{color:#58a6ff}.a35{color:#bc8cff}.a36{color:#39c5cf}.a37{color:#c9d1d9}
-.a90{color:#6e7681}.a91{color:#ff7b72}.a92{color:#56d364}.a93{color:#e3b341}.a94{color:#79c0ff}.a95{color:#d2a8ff}.a96{color:#56d4dd}.a97{color:#f0f6fc}
-</style></head><body>
+body{padding:0;height:100vh;display:flex;flex-direction:column;overflow:hidden}
+.toolbar{background:var(--surface);padding:10px 16px;display:flex;align-items:center;gap:12px;border-bottom:1px solid var(--border)}
+.toolbar h1{font-size:16px;font-weight:600;flex:1;margin:0}
+.toolbar a{font-size:13px}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--danger);flex-shrink:0}
+.dot.ok{background:var(--brand)}
+.btn-sm{padding:6px 12px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface-2);color:var(--text);font-size:12px;cursor:pointer;font-family:inherit}
+.btn-sm:hover{border-color:var(--brand);color:var(--brand)}
+#log{flex:1;min-height:0;overflow-y:auto;padding:12px 16px;font-family:var(--mono);font-size:12px;line-height:1.6;white-space:pre-wrap;word-break:break-all;background:var(--bg)}
+.a30{color:#6a6a6a}.a31{color:#ff5c5c}.a32{color:#00cc6a}.a33{color:#e3b341}.a34{color:#5b8def}.a35{color:#bc8cff}.a36{color:#39c5cf}.a37{color:#f2f2f2}
+.a90{color:#7a7a7a}.a91{color:#ff7b72}.a92{color:#56d364}.a93{color:#e3b341}.a94{color:#79c0ff}.a95{color:#d2a8ff}.a96{color:#56d4dd}.a97{color:#f0f6fc}
+</style>
+<script src='/lang.js'></script>
+</head><body>
 <div class='toolbar'>
-<a href='/'>&larr; Back</a>
-<h1>System Logs</h1>
+<a href='/' data-i18n='nav_back'>&larr; Back</a>
+<h1 data-i18n='logs_title'>System Logs</h1>
 <span id='dot' class='dot'></span>
-<button class='btn-sm' onclick='clear_log()'>Clear</button>
-<button class='btn-sm' id='scroll-btn' onclick='toggle_scroll()'>Auto-scroll: ON</button>
+<button class='btn-sm' onclick='clear_log()' data-i18n='btn_clear'>Clear</button>
+<button class='btn-sm' id='scroll-btn' onclick='toggle_scroll()' data-i18n='auto_scroll_on'>Auto-scroll: ON</button>
+<select id='lang-select' onchange='setLang(this.value)' class='lang-switch'><option value='zh'>中文</option><option value='en'>English</option></select>
 </div>
 <div id='log'><div id='anchor'></div></div>
 <script>
 var log=document.getElementById('log'),dot=document.getElementById('dot'),anchor=document.getElementById('anchor'),autoScroll=true,maxLines=2000;
-function set_auto(v){autoScroll=v;document.getElementById('scroll-btn').textContent='Auto-scroll: '+(v?'ON':'OFF');}
+function set_auto(v){autoScroll=v;document.getElementById('scroll-btn').textContent=v?t('auto_scroll_on'):t('auto_scroll_off');}
 function toggle_scroll(){set_auto(!autoScroll);if(autoScroll)log.scrollTop=log.scrollHeight;}
 function at_bottom(){return log.scrollHeight-log.scrollTop-log.clientHeight<40;}
-// Auto-scroll must yield to the reader: scrolling up pauses it so new lines
-// never yank the view back down; scrolling to the bottom resumes it.
 log.addEventListener('scroll',function(){
   if(autoScroll&&!at_bottom())set_auto(false);
   else if(!autoScroll&&at_bottom())set_auto(true);
@@ -89,5 +90,6 @@ function connect(){
   ws.onclose=function(){dot.classList.remove('ok');setTimeout(connect,2000);};
   ws.onmessage=function(e){colorize(e.data);};
 }
+window.onLangChange=function(){document.getElementById('scroll-btn').textContent=autoScroll?t('auto_scroll_on'):t('auto_scroll_off');};
 connect();
 </script></body></html>

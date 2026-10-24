@@ -1,5 +1,6 @@
 #include "led.h"
 
+#include "driver/gpio.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -453,6 +454,7 @@ typedef enum {
 
 static led_state_t s_prev_state = STATE_STANDBY;
 static led_state_t s_current_state = STATE_STANDBY;
+static bool s_led_power_save = false;
 
 static uint8_t scale_bright(uint8_t v) {
   return (uint8_t)((uint16_t)v * s_brightness / 255);
@@ -515,12 +517,38 @@ static void apply_state(led_state_t state) {
   s_current_state = state;
 
   ESP_LOGI(TAG, "LED state change: %d -> %d", s_prev_state, state);
+  if (s_led_power_save) {
+    return; // keep LEDs off until power-save clears
+  }
   render_state(state);
 }
 
 static void on_rtsp_event(rtsp_event_t event, const rtsp_event_data_t *data,
                           void *user_data) {
+  (void)data;
+  (void)user_data;
   ESP_LOGD(TAG, "RTSP event: %d", event);
+  if (s_led_power_save) {
+    // Still track logical state so we restore correctly on wake.
+    switch (event) {
+    case RTSP_EVENT_CLIENT_CONNECTED:
+    case RTSP_EVENT_PAUSED:
+      s_prev_state = s_current_state;
+      s_current_state = STATE_PAUSED;
+      break;
+    case RTSP_EVENT_PLAYING:
+      s_prev_state = s_current_state;
+      s_current_state = STATE_PLAYING;
+      break;
+    case RTSP_EVENT_DISCONNECTED:
+      s_prev_state = s_current_state;
+      s_current_state = STATE_STANDBY;
+      break;
+    default:
+      break;
+    }
+    return;
+  }
   switch (event) {
   case RTSP_EVENT_CLIENT_CONNECTED:
     apply_state(STATE_PAUSED);
@@ -535,6 +563,8 @@ static void on_rtsp_event(rtsp_event_t event, const rtsp_event_data_t *data,
     apply_state(STATE_STANDBY);
     break;
   case RTSP_EVENT_METADATA:
+    break;
+  case RTSP_EVENT_VOLUME:
     break;
   }
 }
@@ -605,12 +635,36 @@ void led_audio_feed(const int16_t *pcm, size_t stereo_samples) {
 // Public API
 // ============================================================================
 
+#if defined(CONFIG_RGB_SEL_GPIO) && CONFIG_RGB_SEL_GPIO >= 0
+/** Mux RGB ownership: 0 = BP1048, 1 = ESP32. Boot default is BP1048. */
+static void rgb_sel_init(void) {
+  gpio_config_t io = {
+      .pin_bit_mask = (1ULL << CONFIG_RGB_SEL_GPIO),
+      .mode = GPIO_MODE_OUTPUT,
+      .pull_up_en = GPIO_PULLUP_DISABLE,
+      .pull_down_en = GPIO_PULLDOWN_DISABLE,
+      .intr_type = GPIO_INTR_DISABLE,
+  };
+  if (gpio_config(&io) != ESP_OK) {
+    ESP_LOGE(TAG, "RGB_SEL GPIO %d config failed", CONFIG_RGB_SEL_GPIO);
+    return;
+  }
+  gpio_set_level(CONFIG_RGB_SEL_GPIO, 0);
+  ESP_LOGI(TAG, "RGB_SEL GPIO %d = low (BP1048 owns RGB)", CONFIG_RGB_SEL_GPIO);
+}
+#endif
+
 void led_init(void) {
   ESP_LOGI(TAG, "Initializing LED subsystem");
   ESP_LOGI(TAG, "  Status LED GPIO: %d", CONFIG_LED_STATUS_GPIO);
   ESP_LOGI(TAG, "  Error LED GPIO: %d", CONFIG_LED_ERROR_GPIO);
   ESP_LOGI(TAG, "  RGB LED GPIO: %d", CONFIG_LED_RGB_GPIO);
   ESP_LOGI(TAG, "  LED brightness: %d", CONFIG_LED_STATUS_BRIGHTNESS);
+
+#if defined(CONFIG_RGB_SEL_GPIO) && CONFIG_RGB_SEL_GPIO >= 0
+  // Settle the mux before touching the WS2812 line (default: BP1048 owns RGB).
+  rgb_sel_init();
+#endif
 
   uint8_t saved;
   if (settings_get_led_brightness(&saved) == ESP_OK) {
@@ -639,6 +693,20 @@ void led_set_error(bool error) {
     }
   } else if (s_current_state == STATE_ERROR) {
     apply_state(s_prev_state);
+  }
+}
+
+void led_set_power_save(bool enable) {
+  if (enable == s_led_power_save) {
+    return;
+  }
+  s_led_power_save = enable;
+  if (enable) {
+    status_led_set_mode(LED_OFF);
+    rgb_led_set_mode(LED_OFF);
+    error_led_set(false);
+  } else {
+    render_state(s_current_state);
   }
 }
 

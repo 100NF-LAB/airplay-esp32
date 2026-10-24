@@ -1,0 +1,73 @@
+name: Product release
+
+on:
+  push:
+    tags: ["anyplay-v*", "dspbox-pro-v*"]
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    outputs:
+      product: ${{ steps.identity.outputs.product }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Validate product tag and main ancestry
+        id: identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          if [[ ! "$tag" =~ ^(anyplay|dspbox-pro)-v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            echo "::error::Invalid product version tag: $tag"
+            exit 1
+          fi
+          product="${BASH_REMATCH[1]}"
+          version="${BASH_REMATCH[2]}"
+          test "$version" = "$(tr -d '[:space:]' < "products/$product/version.txt")"
+          git fetch --no-tags origin main:refs/remotes/origin/main
+          git merge-base --is-ancestor "$(git rev-list -n 1 "$tag")" origin/main
+          echo "product=$product" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+      - name: Build selected product from clean defaults
+        uses: espressif/esp-idf-ci-action@v1
+        with:
+          esp_idf_version: v5.5.5
+          target: esp32s3
+          command: >
+            python scripts/test_host.py &&
+            python -m unittest discover -s tests -p 'test_*.py' &&
+            python scripts/product.py build ${{ needs.validate.outputs.product }} --fresh &&
+            python scripts/product.py package ${{ needs.validate.outputs.product }}
+      - uses: actions/upload-artifact@v6
+        with:
+          name: selected-product
+          path: |
+            dist/*.zip
+            dist/*.zip.sha256
+
+  release:
+    needs: [validate, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          name: selected-product
+          path: release-artifacts
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: ${{ github.ref_name }}
+          files: release-artifacts/*
+          make_latest: false
+          generate_release_notes: true

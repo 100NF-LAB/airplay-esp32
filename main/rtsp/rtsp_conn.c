@@ -6,6 +6,7 @@
 
 #include "audio_receiver.h"
 #include "ptp_clock.h"
+#include "rtsp_events.h"
 #include "settings.h"
 
 rtsp_conn_t *rtsp_conn_create(void) {
@@ -134,6 +135,20 @@ void rtsp_conn_set_volume(rtsp_conn_t *conn, float volume_db) {
 
   // Update cached volume + DAC (NVS persisted at disconnect)
   settings_set_volume(volume_db);
+
+  // Notify observers (e.g. the display) so a volume overlay can show the new
+  // level. Linear percent mirrors playback_control's db_to_dacp_percent so the
+  // OLED matches the sender's AirPlay slider.
+  rtsp_event_data_t ev = {0};
+  if (volume_db <= -30.0f) {
+    ev.volume.volume_percent = 0;
+  } else if (volume_db >= 0.0f) {
+    ev.volume.volume_percent = 100;
+  } else {
+    ev.volume.volume_percent =
+        (uint8_t)(((volume_db + 30.0f) / 30.0f) * 100.0f + 0.5f);
+  }
+  rtsp_events_emit(RTSP_EVENT_VOLUME, &ev);
 }
 
 int32_t rtsp_conn_get_volume_q15(rtsp_conn_t *conn) {

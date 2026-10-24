@@ -5,6 +5,7 @@
 #include "dac.h"
 #include "led.h"
 #include "settings.h"
+#include "product_runtime.h"
 #include "driver/i2s_std.h"
 #include "driver/gpio.h"
 #include "esp_attr.h"
@@ -152,21 +153,17 @@ static void apply_volume(int16_t *buf, size_t n) {
   // ~3 ms time constant and a worst-case per-frame gain step of ~0.4%,
   // with a minimum step of 1 so the ramp always completes.
   static int32_t cur_q15 = -1;
-  int32_t target = airplay_get_volume_q15();
+  int32_t target = product_output_gain_q15(airplay_get_volume_q15());
   if (cur_q15 < 0) {
     cur_q15 = target; // first call: no audio has played yet, jump silently
   }
   for (size_t i = 0; i < n; i++) {
     if ((i & 1) == 0 && cur_q15 != target) {
-      int32_t diff = target - cur_q15;
-      int32_t step = diff / 256;
-      if (step == 0) {
-        step = diff > 0 ? 1 : -1;
-      }
-      cur_q15 += step;
+      cur_q15 = product_output_ramp_q15(cur_q15, target);
     }
     buf[i] = (int16_t)(((int32_t)buf[i] * cur_q15) >> 15);
   }
+  product_output_report_q15(cur_q15);
 #endif
 }
 
@@ -206,6 +203,7 @@ static void playback_task(void *arg) {
     ESP_LOGE(TAG, "Failed to allocate buffers");
     free(pcm);
     free(silence);
+    product_output_report_q15(0);
     playback_task_handle = NULL;
     free(resample_buf);
     vTaskDelete(NULL);
@@ -240,6 +238,8 @@ static void playback_task(void *arg) {
       if (i2s_channel_write(tx_handle, play_buf,
                             play_samples * 2 * sizeof(int16_t), &written,
                             portMAX_DELAY) == ESP_OK) {
+        if (written)
+          product_output_progress(OUTPUT_RATE, 16);
         __atomic_add_fetch(&output_submitted_frames,
                            (uint64_t)(written / (2U * sizeof(int16_t))),
                            __ATOMIC_RELAXED);
@@ -249,10 +249,15 @@ static void playback_task(void *arg) {
       // Receiver underflow — output a frame of silence.  Block on the DMA
       // write (portMAX_DELAY) so the write itself paces the loop, instead of a
       // short timeout plus vTaskDelay(1) which produced jittery silence.
+      // Advance the envelope during silence as well. A handover while
+      // AirPlay is paused must be able to reach HOLD's zero-gain barrier.
+      apply_volume(silence, FRAME_SAMPLES * 2);
       led_audio_feed(silence, FRAME_SAMPLES);
       if (i2s_channel_write(tx_handle, silence,
                             (size_t)FRAME_SAMPLES * 2 * sizeof(int16_t),
                             &written, portMAX_DELAY) == ESP_OK) {
+        if (written)
+          product_output_progress(OUTPUT_RATE, 16);
         __atomic_add_fetch(&output_submitted_frames,
                            (uint64_t)(written / (2U * sizeof(int16_t))),
                            __ATOMIC_RELAXED);
@@ -262,6 +267,10 @@ static void playback_task(void *arg) {
 
   free(pcm);
   free(silence);
+  free(resample_buf);
+  // No writer remains; auto_clear drains the old DMA data to silence. The
+  // coordinator still observes its drain guard before changing modes.
+  product_output_report_q15(0);
   playback_task_handle = NULL;
   vTaskDelete(NULL);
 }
