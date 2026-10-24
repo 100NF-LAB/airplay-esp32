@@ -1,7 +1,7 @@
-# AnyPlay mainboard. Layer after config/sdkconfig.defaults and esp32s3 defaults.
+# ANYPLAY Cube mainboard. Layer after config/sdkconfig.defaults and esp32s3 defaults.
 CONFIG_PRODUCT_ANYPLAY=y
-CONFIG_DEVICE_MODEL="AnyPlay"
-CONFIG_DEVICE_MODEL_DISP="AnyPlay"
+CONFIG_DEVICE_MODEL="ANYPLAY_Cube"
+CONFIG_DEVICE_MODEL_DISP="ANYPLAY Cube"
 CONFIG_ESPTOOLPY_FLASHMODE_QIO=n
 CONFIG_ESPTOOLPY_FLASHMODE_DIO=y
 CONFIG_ESPTOOLPY_FLASHMODE="dio"

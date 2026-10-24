@@ -1,6 +1,6 @@
 # Catch reused/hand-edited sdkconfig files before creating a mislabeled image.
 if(AIRPLAY_PRODUCT STREQUAL "anyplay" AND NOT CONFIG_PRODUCT_ANYPLAY)
-    message(FATAL_ERROR "AnyPlay sdkconfig mismatch; run scripts/product.py build anyplay --fresh")
+    message(FATAL_ERROR "ANYPLAY Cube sdkconfig mismatch; run scripts/product.py build anyplay --fresh")
 elseif(AIRPLAY_PRODUCT STREQUAL "dspbox-pro" AND NOT CONFIG_PRODUCT_DSPBOX_PRO)
     message(FATAL_ERROR "DSPBOX sdkconfig mismatch; run scripts/product.py build dspbox-pro --fresh")
 elseif(AIRPLAY_PRODUCT STREQUAL "generic" AND (CONFIG_PRODUCT_ANYPLAY OR CONFIG_PRODUCT_DSPBOX_PRO))
@@ -10,7 +10,7 @@ if(AIRPLAY_PRODUCT STREQUAL "anyplay")
     if(NOT CONFIG_AUDIO_OUTPUT_I2S OR NOT CONFIG_BT_UART_ENABLED OR
        CONFIG_BT_SOC_UART_ENABLE OR CONFIG_DAC_CONTROLS_VOLUME OR CONFIG_DISPLAY_ENABLED)
         message(FATAL_ERROR
-            "AnyPlay requires I2S, external ESP32 UART control, software-volume fallback and no display")
+            "ANYPLAY Cube requires I2S, external ESP32 UART control, software-volume fallback and no display")
     endif()
 elseif(AIRPLAY_PRODUCT STREQUAL "dspbox-pro")
     if(NOT CONFIG_AUDIO_OUTPUT_SPDIF OR NOT CONFIG_BT_SOC_UART_ENABLE OR

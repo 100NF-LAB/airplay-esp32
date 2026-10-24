@@ -21,7 +21,7 @@ def main():
     version_path = ROOT / "products" / args.product / "version.txt"
     version = version_path.read_text().strip() if version_path.exists() else "0.0.0"
     upstream = (ROOT / "version.txt").read_text().strip()
-    display = "AnyPlay" if anyplay else "DSPBOX Pro" if dsp else "AirPlay Receiver"
+    display = "ANYPLAY Cube" if anyplay else "DSPBOX Pro" if dsp else "AirPlay Receiver"
     metadata = {
         "product_id": args.product, "device_model": display.replace(" ", "_"),
         "device_model_disp": display, "firmware_version": version,

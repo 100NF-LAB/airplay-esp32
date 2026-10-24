@@ -16,7 +16,7 @@
 
 </div>
 
-本 fork 共同维护 **AnyPlay** 和 **DSPBOX Pro**。产品构建、升级、版本及上游同步流程见
+本 fork 共同维护 **ANYPLAY Cube** 和 **DSPBOX Pro**。产品构建、升级、版本及上游同步流程见
 [产品维护说明](docs/products/README.md)。下方保留上游通用板说明。
 
 ---

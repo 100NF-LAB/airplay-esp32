@@ -19,7 +19,7 @@ import sys
 from datetime import datetime, timezone
 
 ROOT = Path(__file__).resolve().parents[1]
-PRODUCTS = {"anyplay": "AnyPlay", "dspbox-pro": "DSPBOX Pro"}
+PRODUCTS = {"anyplay": "ANYPLAY Cube", "dspbox-pro": "DSPBOX Pro"}
 IDF_VERSION = "5.5.5"
 PROTOCOL = "A2DP-UART/1.2"
 
@@ -253,7 +253,7 @@ def package(product, transmitter_manifest=None):
     if app_identity(by_offset[0x20000]) != (product, product_version(product)):
         raise ValueError("Application descriptor does not match package product/version")
     if transmitter_manifest and product != "anyplay":
-        raise ValueError("External transmitter bundles apply only to AnyPlay")
+        raise ValueError("External transmitter bundles apply only to ANYPLAY Cube")
     output = ROOT / "dist" / f"{product}-{product_version(product)}"
     remove_generated(output, ROOT / "dist")
     images = output / "images"

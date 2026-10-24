@@ -1,16 +1,17 @@
-# AnyPlay 与 DSPBOX Pro
+# ANYPLAY Cube 与 DSPBOX Pro
 
 两款 ESP32-S3 主控共享 `main`，通过产品配置编译。`origin` 是
 `100NF-LAB/airplay-esp32`，`upstream` 是 `rbouteiller/airplay-esp32`。
 源工程提交和 DSPBOX 0.7.8 未提交改动的快照见
 [迁移来源](../migration/sources.json)。源工程目录继续保留。
-本次交付的固件来源、校验值和软件验证范围见
+迁移首轮（更名前）的固件来源、校验值和软件验证范围见
 [2026-10-24 迁移验收记录](../migration/validation-2026-10-24.md)。
+重新打包后的源码提交、名称和校验值以对应包内的 `manifest.json` 为准。
 
-| 项目 | AnyPlay | DSPBOX Pro |
+| 项目 | ANYPLAY Cube | DSPBOX Pro |
 | --- | --- | --- |
 | 产品 ID / 应用项目名 | `anyplay` | `dspbox-pro` |
-| 机器型号 / 显示名 | `AnyPlay` / AnyPlay | `DSPBOX_Pro` / DSPBOX Pro |
+| 机器型号 / 显示名 | `ANYPLAY_Cube` / ANYPLAY Cube | `DSPBOX_Pro` / DSPBOX Pro |
 | 初始产品版本 | 0.1.0 | 0.7.8 |
 | 输出 | I2S，44.1 kHz | S/PDIF GPIO15，44.1 kHz |
 | 外接控制器 | 独立 ESP32 A2DP 发送端 | BP1048 |
@@ -19,9 +20,13 @@
 
 两款均为 DIO、80 MHz、16 MB Flash、Octal PSRAM。使用原分区表：
 OTA0 `0x20000/0x300000`、OTA1 `0x320000/0x300000`、SPIFFS
-`0x620000/0x1E0000`。DSPBOX RGB_SEL 为 GPIO47。AnyPlay I2S 接线详见
+`0x620000/0x1E0000`。DSPBOX RGB_SEL 为 GPIO47。ANYPLAY Cube I2S 接线详见
 [发送端协议与接线](anyplay/bluetooth-output.md)，BP1048 文档见
 [UART 协议](dspbox-pro/uart_protocol.md)。
+
+ANYPLAY Cube 原名 AnyPlay，产品 ID、应用项目名和发布标签前缀继续使用 `anyplay`，
+保持 OTA 身份兼容。新设备默认名称为 `ANYPLAY Cube`，配网热点为
+`ANYPLAY_Cube-Setup`；已保存在 NVS 中的设备名称继续保留。
 
 ## 构建
 
@@ -73,12 +78,12 @@ python -m esptool --chip esp32s3 --port PORT write_flash '@upgrade-flash-args.tx
 不要整片擦除。分段包跳过 NVS 区，保留 Wi-Fi、设备名称、音量和配对设置。
 已有自定义设备名优先于产品默认名称。
 
-迁移后应用 OTA 在擦写前校验固件产品身份；AnyPlay 与 DSPBOX Pro 不能互刷，
+迁移后应用 OTA 在擦写前校验固件产品身份；ANYPLAY Cube 与 DSPBOX Pro 不能互刷，
 旧 `airplay2-receiver` 通用镜像也会被拒绝。旧固件本身没有这项保护。
 网页根据产品 ID 和 `webui_schema` 校验资源兼容性；单纯版本差异只在系统信息中提示，
 不阻止兼容的应用 OTA。页面协议或资源更新时同步升级 SPIFFS。
 
-## AnyPlay 发送端
+## ANYPLAY Cube 发送端
 
 原始 ESP32 发送端保持独立工程，继续使用其自己的 ESP-IDF 6.1。
 主控包记录兼容协议 `A2DP-UART/1.2`，不自动打包外部工作目录中的固件。
@@ -103,10 +108,10 @@ node --test tests/*.cjs
 
 C 主机测试需要本机 C 编译器及 cJSON。默认通过 `CC`/PATH 和
 `IDF_PATH/components/json/cJSON` 查找；可使用 `--cc`、`--cjson` 显式指定。
-测试覆盖 AnyPlay UART/音量、DSPBOX 模式切换限音、OTA 写入前校验及产品界面隔离。
+测试覆盖 ANYPLAY Cube UART/音量、DSPBOX 模式切换限音、OTA 写入前校验及产品界面隔离。
 它们不替代实机音频、升级持久化与 OLED 验收。
 
-公共逻辑修改必须构建两个产品。UART 后端编译期互斥；AnyPlay 的音量交接与 DSPBOX
+公共逻辑修改必须构建两个产品。UART 后端编译期互斥；ANYPLAY Cube 的音量交接与 DSPBOX
 满幅 S/PDIF/外设音量路径分别保留。通用上游板使用 generic 产品，继续由原 CI 验证。
 DSPBOX 增强显示单独编译，不替换上游通用 OLED 实现。
 
@@ -129,7 +134,7 @@ git merge upstream/main
 每次记录产品、固件提交/哈希、硬件版本、发送端版本（如有）及测试结果。
 本次迁移未自动执行刷写；以下项目需由实际设备测试后填写。
 
-| 项目 | AnyPlay | DSPBOX Pro |
+| 项目 | ANYPLAY Cube | DSPBOX Pro |
 | --- | --- | --- |
 | 从旧固件升级后 NVS/配对/设备名保留 | 待验收 | 待验收 |
 | 启动、配网、AirPlay 播放/暂停/重连 | 待验收 | 待验收 |

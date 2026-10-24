@@ -33,6 +33,7 @@ class Element {
 }
 
 async function verifyProduct(product, capabilities) {
+  const displayName = product === 'anyplay' ? 'ANYPLAY Cube' : product === 'dspbox-pro' ? 'DSPBOX Pro' : 'AirPlay Receiver';
   const elements = new Map(ids.map(id => [id, new Element()]));
   const requests = [], scripts = [], timers = [];
   let otaError = false;
@@ -44,7 +45,7 @@ async function verifyProduct(product, capabilities) {
     head: { appendChild(script) {
       if (!script.src) return;
       scripts.push(script.src);
-      assert.equal(product, 'anyplay', 'Only AnyPlay may request its script');
+      assert.equal(product, 'anyplay', 'Only ANYPLAY Cube may request its script');
       vm.runInContext(fs.readFileSync(path.join(root, script.src.slice(1)), 'utf8'), context);
       script.onload();
     } },
@@ -54,7 +55,7 @@ async function verifyProduct(product, capabilities) {
     location: { hash: '#wifi' }, history: { replaceState() {} },
     performance: { now: () => 1000 }, cur: 'en',
     PRODUCT_ID: product, PRODUCT_CAPABILITIES: capabilities,
-    DEVICE_MODEL_DISP: product, FIRMWARE_VERSION: '1.2.3', UPSTREAM_VERSION: '0.99', WEBUI_SCHEMA: 1,
+    DEVICE_MODEL_DISP: displayName, FIRMWARE_VERSION: '1.2.3', UPSTREAM_VERSION: '0.99', WEBUI_SCHEMA: 1,
     setTimeout(fn, delay) { timers.push({ fn, delay }); return timers.length; },
     clearTimeout() {}, setInterval() {}, addEventListener() {}, confirm: () => true,
     t: key => key,
@@ -67,7 +68,7 @@ async function verifyProduct(product, capabilities) {
       };
       if (url === '/api/system/info') data.info = {
         product_id: product, capabilities, device_name: 'My speaker',
-        device_model_disp: product, firmware_version: '1.2.3', airplay_version: '0.99',
+        device_model_disp: displayName, firmware_version: '1.2.3', airplay_version: '0.99',
         free_heap: 100000, uptime_s: 120, reset_reason: 'poweron',
         dual_supported: product === 'generic',
       };
@@ -99,7 +100,7 @@ async function verifyProduct(product, capabilities) {
   assert.equal(urls.includes('/api/audio/dual'), product === 'generic');
   assert.equal(elements.get('info-build').textContent, '1.2.3');
   assert.equal(elements.get('info-airplay').textContent, '0.99');
-  assert.equal(elements.get('app-title').textContent, product);
+  assert.equal(elements.get('app-title').textContent, displayName);
   // An HTTP 400 must show the rejection and allow a corrected upload.
   otaError = true;
   elements.get('fw-file').files = [{ name: 'wrong-product.bin' }];
