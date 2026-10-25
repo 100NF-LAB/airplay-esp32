@@ -31,6 +31,18 @@ menu "Airplay ESP Configuration"
             range 0 48
             default 18
     endmenu
+    config ANYPLAY_CUBE_USB_HOST
+        bool "Enable ANYPLAY Cube USB Host audio output (experimental)"
+        depends on PRODUCT_ANYPLAY_CUBE && AUDIO_OUTPUT_I2S && BT_UART_ENABLED
+        default n
+        help
+            Enable UAC1 output and automatic Bluetooth/USB routing on GPIO19/20.
+            Disabled by default pending device compatibility validation.
+            When disabled, no Host driver or PHY is initialized, output stays
+            on Bluetooth, and the USB output API and WebUI controls are absent.
+            This build switch overrides any saved automatic USB preference.
+            External VBUS power is controlled by the board, not this option.
+
     # Board configuration is now in components/boards/Kconfig.projbuild
     
     menu "LED Configuration"

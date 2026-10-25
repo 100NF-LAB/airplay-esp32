@@ -6,9 +6,11 @@
 #include "led.h"
 #include "settings.h"
 #include "product_runtime.h"
-#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+#ifdef CONFIG_ANYPLAY_CUBE_USB_HOST
 #include "output_route.h"
 #include "usb_host_output.h"
+#endif
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
 #include "software_eq.h"
 #endif
 #include "driver/i2s_std.h"
@@ -52,7 +54,7 @@
 #define I2S_DMA_FRAME_NUM 256
 
 /* Max output frames after resampling one input frame */
-#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+#ifdef CONFIG_ANYPLAY_CUBE_USB_HOST
 #define MAX_RESAMPLE_FRAMES 512
 #else
 #define MAX_RESAMPLE_FRAMES \
@@ -201,7 +203,7 @@ static void apply_volume(int16_t *buf, size_t n) {
   }
   volume_gain_q15 = cur_q15;
   product_output_report_q15(cur_q15);
-#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+#ifdef CONFIG_ANYPLAY_CUBE_USB_HOST
   output_route_report_gain(cur_q15);
 #endif
 #endif
@@ -244,7 +246,7 @@ static void playback_task(void *arg) {
     free(pcm);
     free(silence);
     product_output_report_q15(0);
-#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+#ifdef CONFIG_ANYPLAY_CUBE_USB_HOST
     output_route_set_playback_active(false);
 #endif
     playback_task_handle = NULL;
@@ -255,7 +257,7 @@ static void playback_task(void *arg) {
 
   size_t written;
   while (playback_running) {
-#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+#ifdef CONFIG_ANYPLAY_CUBE_USB_HOST
     bool route_changed = output_route_update();
     uint32_t selected_rate = output_route_sample_rate();
     if (route_changed || selected_rate != playback_rate) {
@@ -278,7 +280,7 @@ static void playback_task(void *arg) {
           audio_resample_init((uint32_t)source_rate, playback_rate, 2);
       if (!resampler_ready) {
         resampler_retry_at = esp_timer_get_time() + 2000000;
-#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+#ifdef CONFIG_ANYPLAY_CUBE_USB_HOST
         usb_host_output_abort();
 #endif
         ESP_LOGE(TAG, "Output resampler unavailable");
@@ -295,6 +297,8 @@ static void playback_task(void *arg) {
       audio_resample_reset();
 #ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
       software_eq_reset();
+#endif
+#ifdef CONFIG_ANYPLAY_CUBE_USB_HOST
       if (output_route_is_usb())
         usb_host_output_flush();
 #endif
@@ -333,7 +337,7 @@ static void playback_task(void *arg) {
       apply_volume(play_buf, play_samples * 2);
       apply_channel_mode(play_buf, play_samples);
       led_audio_feed(play_buf, play_samples);
-#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+#ifdef CONFIG_ANYPLAY_CUBE_USB_HOST
       if (output_route_is_usb()) {
         if (usb_host_output_write(play_buf, play_samples * 4, 20) != ESP_OK) {
           /* A detached/failed device returns immediately. Preserve real-time
@@ -367,7 +371,7 @@ static void playback_task(void *arg) {
       // AirPlay is paused must be able to reach HOLD's zero-gain barrier.
       apply_volume(silence, FRAME_SAMPLES * 2);
       led_audio_feed(silence, FRAME_SAMPLES);
-#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+#ifdef CONFIG_ANYPLAY_CUBE_USB_HOST
       if (output_route_is_usb()) {
         usb_host_output_write(silence, (size_t)FRAME_SAMPLES * 4, 20);
         vTaskDelay(1);
@@ -391,6 +395,8 @@ static void playback_task(void *arg) {
   free(resample_buf);
 #ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
   software_eq_reset();
+#endif
+#ifdef CONFIG_ANYPLAY_CUBE_USB_HOST
   output_route_set_playback_active(false);
 #endif
   // No writer remains; auto_clear drains the old DMA data to silence. The
@@ -494,14 +500,18 @@ void audio_output_start(void) {
   if (playback_task_handle != NULL) {
     return; // already running
   }
-#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+#ifdef CONFIG_ANYPLAY_CUBE_USB_HOST
   output_route_set_playback_active(true);
   playback_rate = output_route_sample_rate();
+#endif
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
   resample_reinit_needed = true;
   software_eq_set_sample_rate(playback_rate);
   software_eq_reset();
   volume_gain_q15 = 0;
+#ifdef CONFIG_ANYPLAY_CUBE_USB_HOST
   output_route_report_gain(0);
+#endif
 #endif
   playback_running = true;
   // The DMA has been free-running (A2DP, or plain silence) since the last
@@ -511,7 +521,9 @@ void audio_output_start(void) {
 #ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
   if (reset_i2s_with_silence() != ESP_OK) {
     playback_running = false;
+#ifdef CONFIG_ANYPLAY_CUBE_USB_HOST
     output_route_set_playback_active(false);
+#endif
     return;
   }
 #endif
@@ -520,7 +532,7 @@ void audio_output_start(void) {
       &playback_task_handle, PLAYBACK_CORE);
   if (created != pdPASS) {
     playback_running = false;
-#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+#ifdef CONFIG_ANYPLAY_CUBE_USB_HOST
     output_route_set_playback_active(false);
 #endif
   }
@@ -573,7 +585,7 @@ void audio_output_set_source_rate(int rate) {
 }
 
 uint32_t audio_output_get_hardware_latency_us(void) {
-#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+#ifdef CONFIG_ANYPLAY_CUBE_USB_HOST
   /* UAC's TX_DONE is a low-water notification, not a hardware cursor. The
    * bounded 30 ms software queue plus isochronous transfers is a model only. */
   if (output_route_is_usb())
@@ -600,7 +612,7 @@ uint32_t audio_output_get_hardware_latency_us(void) {
 }
 
 bool audio_output_get_pipeline_us(int64_t *now_us, uint32_t *pipeline_us) {
-#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+#ifdef CONFIG_ANYPLAY_CUBE_USB_HOST
   if (output_route_is_usb())
     return false;
 #endif

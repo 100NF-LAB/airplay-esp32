@@ -6,7 +6,7 @@
 #include "device_time.h"
 #include "night_mode.h"
 #endif
-#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+#ifdef CONFIG_ANYPLAY_CUBE_USB_HOST
 #include "output_route.h"
 #endif
 #include "spiram_task.h"
@@ -315,7 +315,7 @@ void app_main(void) {
     ESP_LOGE(TAG, "Night service failed: %s", esp_err_to_name(night_err));
   }
 #endif
-#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+#ifdef CONFIG_ANYPLAY_CUBE_USB_HOST
   esp_err_t output_err = output_route_init();
   if (output_err != ESP_OK) {
     ESP_LOGE(TAG, "USB output unavailable; using Bluetooth: %s",

@@ -5,8 +5,8 @@ const {chromium}=require('../.cache/browser-qa/node_modules/playwright');
 const root=path.join(__dirname,'..');
 const output=path.resolve(root,process.env.WEBUI_QA_OUTPUT||'output/validation/time-night-eq-usb-20261024');
 fs.mkdirSync(output,{recursive:true});
-async function start(product,port){
-  const proc=spawn('python',['-X','utf8','tests/webui_preview.py','--product',product,'--port',String(port)],{cwd:root,windowsHide:true,stdio:['ignore','pipe','pipe']});
+async function start(product,port,usbHost){
+  const proc=spawn('python',['-X','utf8','tests/webui_preview.py','--product',product,'--port',String(port),...(usbHost?['--usb-host']:[])],{cwd:root,windowsHide:true,stdio:['ignore','pipe','pipe']});
   let errors='';proc.stderr.on('data',data=>errors+=data);
   await new Promise((resolve,reject)=>{proc.stdout.once('data',resolve);proc.once('error',reject);proc.once('exit',code=>reject(new Error(errors||String(code))));});return proc;
 }
@@ -14,11 +14,13 @@ async function select(page,id,value){await page.locator('#'+id+'-control').click
 (async()=>{
   const browser=await chromium.launch({headless:true}),report={simulated:true,products:[]};
   try {
-    for(const [i,product] of ['anyplay-cube','dspbox-pro'].entries()){
-      const port=8891+i,base=`http://127.0.0.1:${port}/`,server=await start(product,port);
+    for(const [i,[product,usbHost]] of [['anyplay-cube',false],['anyplay-cube',true],['dspbox-pro',false]].entries()){
+      const label=product+(usbHost?'-usb-enabled':'');
+      const port=8891+i,base=`http://127.0.0.1:${port}/`,server=await start(product,port,usbHost);
       const context=await browser.newContext({viewport:{width:390,height:844},timezoneId:'Asia/Shanghai'});
       try{
-        const page=await context.newPage(),errors=[],writes=[];page.on('pageerror',error=>errors.push(error.message));
+        const page=await context.newPage(),errors=[],writes=[],outputRequests=[];page.on('pageerror',error=>errors.push(error.message));
+        page.on('request',r=>{if(new URL(r.url()).pathname==='/api/audio/output')outputRequests.push(r.method());});
         page.on('request',r=>{if(r.method()==='POST'&&r.url().includes('/api/'))writes.push({url:new URL(r.url()).pathname,body:r.postDataJSON()});});
         const state=async()=>await(await context.request.get(base+'__test__/state')).json();
         const set=async data=>assert((await context.request.post(base+'__test__/state',{data})).ok());
@@ -51,12 +53,14 @@ async function select(page,id,value){await page.locator('#'+id+'-control').click
           await page.setViewportSize({width,height:900});await page.evaluate(({lang,theme})=>{setLang(lang);setTheme(theme);},{lang,theme});
           assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
           await page.evaluate(()=>scrollTo(0,0));
-          await page.screenshot({path:path.join(output,`${product}-time-night-${width}-${lang}-${theme}.png`),fullPage:true,animations:'disabled'});
+          await page.screenshot({path:path.join(output,`${label}-time-night-${width}-${lang}-${theme}.png`),fullPage:true,animations:'disabled'});
         }
         await page.locator('nav [data-tab="audio"]').click();
-        assert.equal(await page.locator('#usb-output-card').isVisible(),product==='anyplay-cube');
+        assert.equal(await page.locator('#usb-output-card').isVisible(),usbHost);
         assert.equal(await page.locator('#software-eq-card').isVisible(),product==='anyplay-cube');
-        if(product==='anyplay-cube'){
+        const info=await(await context.request.get(base+'api/system/info')).json();
+        assert.equal(info.info.capabilities.usb_host,usbHost);
+        if(usbHost){
           await page.locator('#usb-auto').uncheck();await page.locator('#usb-auto-save').click();await page.locator('#output-msg .ok').waitFor();
           assert.equal((await state()).output.auto_usb,false);
           await set({output:{auto_usb:true,active_output:'usb',transitioning:false,usb:{connected:true,compatible:true,rate:48000,name:'USB audio '.repeat(12),error:null}}});
@@ -67,12 +71,17 @@ async function select(page,id,value){await page.locator('#'+id+'-control').click
           await page.waitForFunction(()=>document.getElementById('output-error').textContent.includes('Unplug'),{},{timeout:8000});
           assert(!(await page.locator('#output-error').innerText()).includes('Bluetooth'),'An unconfirmed stop must not claim Bluetooth resumed');
         }else{
+          assert.deepEqual(outputRequests,[],'A disabled Host must not be queried by the page or polling timer');
+          assert(!/\bUSB\b/.test(await page.locator('body').innerText()),'Hidden USB output must not be advertised elsewhere on the page');
           assert.equal((await context.request.get(base+'api/audio/output')).status(),404);
-          assert.equal((await context.request.get(base+'api/audio/eq')).status(),404);
+          assert.equal((await context.request.post(base+'api/audio/output',{data:{auto_usb:true}})).status(),404);
+          assert.equal((await context.request.get(base+'api/audio/eq')).status(),product==='anyplay-cube'?200:404);
+          await page.setViewportSize({width:390,height:844});
+          await page.screenshot({path:path.join(output,`${label}-audio-host-disabled.png`),fullPage:true});
         }
         await set({manifest:{webui_schema:2}});await page.reload({waitUntil:'networkidle'});
         assert.equal(await page.locator('#assets-msg').isVisible(),true);assert.equal(await page.locator('#time-card').isVisible(),false);
-        assert.deepEqual(errors,[]);report.products.push({product,passed:true,layouts:16,errors});
+        assert.deepEqual(errors,[]);report.products.push({product,usb_host:usbHost,passed:true,layouts:16,errors});
       }finally{await context.close();server.kill();}
     }
     fs.writeFileSync(path.join(output,'device-features-results.json'),JSON.stringify(report,null,2));

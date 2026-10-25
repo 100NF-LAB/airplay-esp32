@@ -5,6 +5,8 @@
 #include "bt_output_policy.h"
 #include "name_follow.h"
 #include "software_eq.h"
+#endif
+#ifdef CONFIG_ANYPLAY_CUBE_USB_HOST
 #include "output_route.h"
 #endif
 #if defined(CONFIG_PRODUCT_ANYPLAY_CUBE) || defined(CONFIG_PRODUCT_DSPBOX_PRO)
@@ -95,11 +97,15 @@ void product_output_progress(uint32_t sample_rate, uint8_t slot_bits) {
 }
 int32_t product_output_gain_q15(int32_t normal_q15) {
 #if defined(CONFIG_PRODUCT_ANYPLAY_CUBE)
+#ifdef CONFIG_ANYPLAY_CUBE_USB_HOST
   if (output_route_is_transitioning())
     return 0;
+#endif
   normal_q15 = night_mode_limit_q15(normal_q15);
+#ifdef CONFIG_ANYPLAY_CUBE_USB_HOST
   if (output_route_is_usb())
     return bt_output_policy_local_muted() ? 0 : normal_q15;
+#endif
   return bt_output_policy_get_q15(normal_q15);
 #else
   return normal_q15;

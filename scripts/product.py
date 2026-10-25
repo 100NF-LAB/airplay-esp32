@@ -293,6 +293,8 @@ def package(product, transmitter_manifest=None):
     segments = flash_segments(product)
     by_offset = dict(segments)
     flash = json.loads((directory / "flasher_args.json").read_text(encoding="utf-8"))
+    usb_host_enabled = product == "anyplay-cube" and "CONFIG_ANYPLAY_CUBE_USB_HOST=y" in (
+        directory / "sdkconfig").read_text(encoding="utf-8").splitlines()
     if transmitter_manifest and product != "anyplay-cube":
         raise ValueError("External transmitter bundles apply only to ANYPLAY Cube")
     output = ROOT / "dist" / f"{product}-{product_version(product)}"
@@ -319,6 +321,7 @@ def package(product, transmitter_manifest=None):
         merge_args.extend([hex(address), path])
     run(merge_args)
     metadata.update({"schema_version": 1, "webui_schema": 3, "display_name": PRODUCTS[product], "chip": "esp32s3",
+                     "usb_host_enabled": usb_host_enabled,
                      "flash": flash["flash_settings"], "psram": "octal-80MHz",
                      "upgrade_preserves_nvs": True, "factory_overwrites_nvs": True,
                      "segments": [{"address": hex(address), "file": path.relative_to(output).as_posix()}
@@ -330,8 +333,10 @@ def package(product, transmitter_manifest=None):
     (output / "README.txt").write_text(
         f"{PRODUCTS[product]} {product_version(product)} / ESP-IDF {IDF_VERSION}\n\n"
         "WebUI schema 3: install the app AND matching SPIFFS for this upgrade.\n"
-        + ("Cube native USB GPIO19/20 now uses USB Host; the USB Serial/JTAG secondary console is disabled.\n"
-           "UART0 logging remains available. USB speakers require properly powered Host/OTG wiring.\n\n"
+        + (("Cube USB Host is enabled on GPIO19/20; USB speakers require powered Host/OTG wiring.\n"
+            if usb_host_enabled else
+            "Cube USB Host is disabled in this build: no Host initialization, routing, API or WebUI controls.\n")
+           + "The USB Serial/JTAG secondary console remains disabled; UART0 logging is available.\n\n"
            if product == "anyplay-cube" else "\n") +
         "FIRST MIGRATION / EXISTING DEVICE (keeps Wi-Fi, pairing and other NVS settings):\n"
         "  Run from this package directory, replacing PORT with the verified device port:\n"

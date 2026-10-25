@@ -26,8 +26,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--product", choices=("anyplay-cube", "dspbox-pro", "generic"), required=True)
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--usb-host", action="store_true", help="Preview the opt-in Cube USB Host build")
     args = parser.parse_args()
     anyplay, dsp = args.product == "anyplay-cube", args.product == "dspbox-pro"
+    usb_host = anyplay and args.usb_host
     eq = EQFixture()
     version_path = ROOT / "products" / args.product / "version.txt"
     version = version_path.read_text().strip() if version_path.exists() else "0.0.0"
@@ -40,7 +42,7 @@ def main():
         "capabilities": {"bt_transmitter": anyplay, "audio_sync": anyplay, "name_follow": anyplay,
                          "bp1048": dsp, "display": dsp, "volume_protection": dsp,
                          "datetime": anyplay or dsp, "night_mode": anyplay or dsp,
-                         "software_eq": anyplay, "usb_host": anyplay},
+                         "software_eq": anyplay, "usb_host": usb_host},
     }
     manifest = {"product_id": args.product, "product_version": version,
                 "upstream_version": upstream, "webui_schema": 3}
@@ -128,6 +130,9 @@ def main():
                 pass  # Browser navigation may cancel an in-flight polling request.
 
         def unavailable(self, route):
+            if route == "/api/audio/output" and not usb_host:
+                self.send_body({"success": False, "error": "USB Host is disabled in this build"}, status=404)
+                return True
             anyplay_only = ("/api/bt/status", "/api/bt/devices", "/api/bt/diagnostics",
                             "/api/bt/action", "/api/bt/settings", "/api/bt/operation", "/api/audio/sync", "/api/device/name-follow", "/api/audio/eq", "/api/audio/output")
             dsp_only = ("/api/display/", "/api/bt/media_display", "/api/audio/volume_protection")

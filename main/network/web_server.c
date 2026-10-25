@@ -29,6 +29,8 @@
 #include "name_follow.h"
 #include "name_follow_api.h"
 #include "software_eq_api.h"
+#endif
+#ifdef CONFIG_ANYPLAY_CUBE_USB_HOST
 #include "output_route_api.h"
 #endif
 #include "esp_app_desc.h"
@@ -1210,16 +1212,19 @@ static void product_metadata(cJSON *info) {
 #endif
 #ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
   cJSON_AddBoolToObject(capabilities, "software_eq", true);
-  cJSON_AddBoolToObject(capabilities, "usb_host", true);
   cJSON_AddBoolToObject(capabilities, "bt_transmitter", true);
   cJSON_AddBoolToObject(capabilities, "audio_sync", true);
   cJSON_AddBoolToObject(capabilities, "name_follow", true);
 #else
   cJSON_AddBoolToObject(capabilities, "software_eq", false);
-  cJSON_AddBoolToObject(capabilities, "usb_host", false);
   cJSON_AddBoolToObject(capabilities, "bt_transmitter", false);
   cJSON_AddBoolToObject(capabilities, "audio_sync", false);
   cJSON_AddBoolToObject(capabilities, "name_follow", false);
+#endif
+#ifdef CONFIG_ANYPLAY_CUBE_USB_HOST
+  cJSON_AddBoolToObject(capabilities, "usb_host", true);
+#else
+  cJSON_AddBoolToObject(capabilities, "usb_host", false);
 #endif
 #ifdef CONFIG_PRODUCT_DSPBOX_PRO
   cJSON_AddBoolToObject(capabilities, "bp1048", true);
@@ -2213,7 +2218,10 @@ esp_err_t web_server_start(uint16_t port) {
 #ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
   config.max_uri_handlers += 10; // cached Bluetooth, sync and product script
   config.max_uri_handlers += 2;  // name follow get/post
-  config.max_uri_handlers += 7;  // software EQ page/JS/CSS/API and output API
+  config.max_uri_handlers += 5;  // software EQ page/JS/CSS/API
+#endif
+#ifdef CONFIG_ANYPLAY_CUBE_USB_HOST
+  config.max_uri_handlers += 2; // output API GET/POST
 #endif
 #ifdef DAC_HAS_SUB_OFFSET
   config.max_uri_handlers += 2; // sub level get/post
@@ -2462,12 +2470,14 @@ esp_err_t web_server_start(uint16_t port) {
       {.uri = "/api/audio/eq",
        .method = HTTP_POST,
        .handler = software_eq_api_post_handler},
+#ifdef CONFIG_ANYPLAY_CUBE_USB_HOST
       {.uri = "/api/audio/output",
        .method = HTTP_GET,
        .handler = output_route_api_get_handler},
       {.uri = "/api/audio/output",
        .method = HTTP_POST,
        .handler = output_route_api_post_handler},
+#endif
       {.uri = "/api/device/name-follow",
        .method = HTTP_GET,
        .handler = name_follow_api_get_handler},

@@ -83,9 +83,6 @@ if(CONFIG_PRODUCT_ANYPLAY_CUBE)
         "audio/software_eq.c"
         "audio/software_eq_dsp.c"
         "audio/software_eq_api.c"
-        "audio/usb_host_output.c"
-        "audio/output_route.c"
-        "audio/output_route_api.c"
         "products/anyplay_cube/bt_uart.c"
         "products/anyplay_cube/bt_output_policy.c"
         "products/anyplay_cube/name_follow.c"
@@ -95,6 +92,12 @@ elseif(CONFIG_PRODUCT_DSPBOX_PRO AND CONFIG_BT_SOC_UART_ENABLE)
     list(APPEND SRC_FILES
         "products/dspbox_pro/bt_soc_uart.c"
         "products/dspbox_pro/gbk_utf8.c")
+endif()
+if(CONFIG_ANYPLAY_CUBE_USB_HOST)
+    list(APPEND SRC_FILES
+        "audio/usb_host_output.c"
+        "audio/output_route.c"
+        "audio/output_route_api.c")
 endif()
 if(CONFIG_BT_UART_ENABLED AND CONFIG_BT_SOC_UART_ENABLE)
     message(FATAL_ERROR "Both product UART backends cannot be enabled")
@@ -139,10 +142,11 @@ set( DEPS
     spiffs_storage
 )
 
-# Bluetooth component only needed when A2DP is enabled
-if(CONFIG_PRODUCT_ANYPLAY_CUBE)
+# Native USB Host is optional, independently of Cube's Bluetooth and EQ.
+if(CONFIG_ANYPLAY_CUBE_USB_HOST)
     list(APPEND DEPS usb usb_host_uac)
 endif()
+# Bluetooth component only needed when A2DP is enabled
 #if(CONFIG_BT_A2DP_ENABLE)
     list(APPEND DEPS bt)
 #endif()
