@@ -759,3 +759,10 @@ select.ui-select-native { display: none !important; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; }
 }
+:root{--device-clock-size:clamp(20px,3vw,28px)}
+.device-clock{font-size:var(--device-clock-size);font-weight:600;font-variant-numeric:tabular-nums;line-height:1.4;overflow-wrap:anywhere;margin:0 0 8px}
+.time-range{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;margin-top:16px}
+.time-range input{appearance:none;min-width:0;width:100%;box-sizing:border-box;min-height:44px;padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:var(--surface-2);color:var(--text);font:inherit;font-size:16px}
+.time-sync-actions{margin-top:20px}
+.output-state{font-weight:600;overflow-wrap:anywhere}
+#output-device,#time-status,#night-status{overflow-wrap:anywhere}

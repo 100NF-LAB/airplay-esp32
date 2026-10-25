@@ -32,6 +32,9 @@ static const char *TAG = "led";
 // Module-level brightness (0–255), shared across all LED types.
 // Loaded from NVS in led_init(); updated by led_set_brightness().
 static uint8_t s_brightness = CONFIG_LED_STATUS_BRIGHTNESS;
+static uint8_t s_user_brightness = CONFIG_LED_STATUS_BRIGHTNESS;
+static uint8_t s_runtime_limit = 100;
+static bool s_initialized;
 
 // ============================================================================
 // Configuration helpers - map Kconfig to led_mode_t
@@ -668,8 +671,10 @@ void led_init(void) {
 
   uint8_t saved;
   if (settings_get_led_brightness(&saved) == ESP_OK) {
-    s_brightness = saved;
+    s_user_brightness = saved;
   }
+  uint8_t limit = (uint16_t)s_runtime_limit * 255 / 100;
+  s_brightness = s_user_brightness < limit ? s_user_brightness : limit;
 
   status_led_init();
   error_led_init();
@@ -680,6 +685,7 @@ void led_init(void) {
   // Start in standby
   ESP_LOGI(TAG, "Starting in STANDBY state");
   apply_state(STATE_STANDBY);
+  s_initialized = true;
 
   ESP_LOGI(TAG, "LED subsystem initialized");
 }
@@ -716,19 +722,53 @@ esp_err_t led_set_brightness(uint8_t brightness) {
     return err;
   }
 
-  s_brightness = brightness;
+  s_user_brightness = brightness;
+  uint8_t limit = (uint16_t)s_runtime_limit * 255 / 100;
+  s_brightness = brightness < limit ? brightness : limit;
 #if CONFIG_LED_STATUS_GPIO >= 0
-  s_status_duty = brightness;
+  s_status_duty = s_brightness;
   if (s_status_mode == LED_STEADY ||
       (s_status_mode >= LED_BLINK_SLOW && s_status_on)) {
     status_led_set_duty(s_status_duty);
   }
 #endif
   // Re-render without changing previous/current state history.
-  render_state(s_current_state);
+  if (!s_led_power_save)
+    render_state(s_current_state);
   return ESP_OK;
 }
 
 uint8_t led_get_brightness(void) {
-  return s_brightness;
+  return s_user_brightness;
+}
+
+void led_set_runtime_limit_percent(uint8_t percent) {
+  if (percent > 100)
+    percent = 100;
+  s_runtime_limit = percent;
+  uint8_t maximum = (uint16_t)percent * 255 / 100;
+  s_brightness = s_user_brightness < maximum ? s_user_brightness : maximum;
+  if (!s_initialized)
+    return;
+#if defined(CONFIG_RGB_SEL_GPIO) && CONFIG_RGB_SEL_GPIO >= 0
+  /* BP1048 drives the shared RGB line normally. During a reduced night cap,
+   * route the LED to ESP32 so the cap (including off) covers local sources. */
+  if (percent < 100)
+    rgb_led_clear(); /* prepare a black frame before taking ownership */
+  gpio_set_level(CONFIG_RGB_SEL_GPIO, percent < 100 ? 1 : 0);
+  if (percent < 100)
+    rgb_led_clear(); /* latch the bounded frame on the newly selected line */
+#endif
+#if CONFIG_LED_STATUS_GPIO >= 0
+  s_status_duty = s_brightness;
+  if (!s_led_power_save && (s_status_mode == LED_STEADY || s_status_on))
+    status_led_set_duty(s_status_duty);
+#endif
+  if (s_led_power_save || !s_brightness) {
+    status_led_set_mode(LED_OFF);
+    rgb_led_set_mode(LED_OFF);
+    error_led_set(false);
+  } else {
+    render_state(s_current_state);
+  }
 }

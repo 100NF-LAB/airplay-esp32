@@ -8,9 +8,18 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 import re
+import time
+from datetime import datetime
+from zoneinfo import TZPATH, ZoneInfo, ZoneInfoNotFoundError, reset_tzpath
+from eq_preview_fixture import EQFixture
 from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parents[1]
+# Windows has no system tzdb. Browser QA may cache the hash-verified wheel
+# from scripts/generate_timezones.py here, or install Python's tzdata package.
+CACHED_TZ = ROOT / ".cache/browser-qa/python/tzdata/zoneinfo"
+if CACHED_TZ.is_dir():
+    reset_tzpath([str(CACHED_TZ), *TZPATH])
 
 
 def main():
@@ -19,6 +28,7 @@ def main():
     parser.add_argument("--port", type=int, default=8765)
     args = parser.parse_args()
     anyplay, dsp = args.product == "anyplay-cube", args.product == "dspbox-pro"
+    eq = EQFixture()
     version_path = ROOT / "products" / args.product / "version.txt"
     version = version_path.read_text().strip() if version_path.exists() else "0.0.0"
     upstream = (ROOT / "version.txt").read_text().strip()
@@ -26,12 +36,14 @@ def main():
     metadata = {
         "product_id": args.product, "device_model": display.replace(" ", "_"),
         "device_model_disp": display, "firmware_version": version,
-        "airplay_version": upstream, "webui_schema": 2,
+        "airplay_version": upstream, "webui_schema": 3,
         "capabilities": {"bt_transmitter": anyplay, "audio_sync": anyplay, "name_follow": anyplay,
-                         "bp1048": dsp, "display": dsp, "volume_protection": dsp},
+                         "bp1048": dsp, "display": dsp, "volume_protection": dsp,
+                         "datetime": anyplay or dsp, "night_mode": anyplay or dsp,
+                         "software_eq": anyplay, "usb_host": anyplay},
     }
     manifest = {"product_id": args.product, "product_version": version,
-                "upstream_version": upstream, "webui_schema": 2}
+                "upstream_version": upstream, "webui_schema": 3}
     bt_settings = {"codec": "sbc", "aac_bitrate": 256000, "volume_sync": True,
                    "auto_connect": True, "last_peer": "AA:BB:CC:00:11:22"}
     default_hostname = args.product + "-0001"
@@ -40,7 +52,13 @@ def main():
              "mdns_available": True, "hostname_conflict": False,
              "hostname_error": False, "wifi_ssid": "Preview WiFi", "manifest": {},
              "name_follow": False, "name_follow_error": False,
-             "speaker_connected": True, "speaker_name": "Kitchen Speaker"}
+             "speaker_connected": True, "speaker_name": "Kitchen Speaker",
+             "timezone": None, "timezone_source": "unset", "time_trusted": True,
+             "network_connected": True, "time_error": False, "night_error": False,
+             "night": {"enabled": False, "start": "22:00", "end": "07:00", "volume_limit": 60, "led_limit": 20},
+             "night_active": False, "output_error": False,
+             "output": {"auto_usb": True, "active_output": "bluetooth", "transitioning": False,
+                        "usb": {"connected": False, "compatible": False, "name": "", "rate": 0, "error": None}}}
     values_by_route = {
         "/api/led/brightness": {"brightness": 128},
         "/api/audio/channel": {"mode": 0, "locked": dsp},
@@ -74,6 +92,25 @@ def main():
                 "advertised": True, "restart_required": False,
                 "sync_error": state["name_follow_error"]}
 
+    def time_status():
+        try:
+            zone = ZoneInfo(state["timezone"] or "UTC")
+        except ZoneInfoNotFoundError:
+            zone = None
+        return {"timezone": state["timezone"], "timezone_source": state["timezone_source"],
+                "local_time": datetime.now(zone).strftime("%Y-%m-%d %H:%M:%S") if state["time_trusted"] and zone else None,
+                "trusted": state["time_trusted"], "unix_time": int(time.time()) if state["time_trusted"] else None,
+                "network_connected": state["network_connected"], "syncing": False,
+                "last_sync": int(time.time())-30 if state["time_trusted"] else None,
+                "last_error": None, "tzdb_version": "preview", "ntp_servers": ["ntp.aliyun.com", "time.cloudflare.com", "pool.ntp.org"]}
+
+    def night_status():
+        active = state["night"]["enabled"] and state["time_trusted"] and state["night_active"]
+        return {**state["night"], "active": active,
+                "waiting_for_time": state["night"]["enabled"] and not state["time_trusted"],
+                "effective_volume_limit": state["night"]["volume_limit"] if active else 100,
+                "effective_led_limit": state["night"]["led_limit"] if active else 100}
+
     class Handler(SimpleHTTPRequestHandler):
         def __init__(self, *handler_args, **kwargs):
             super().__init__(*handler_args, directory=str(ROOT / "data" / "www"), **kwargs)
@@ -92,13 +129,16 @@ def main():
 
         def unavailable(self, route):
             anyplay_only = ("/api/bt/status", "/api/bt/devices", "/api/bt/diagnostics",
-                            "/api/bt/action", "/api/bt/settings", "/api/bt/operation", "/api/audio/sync", "/api/device/name-follow")
+                            "/api/bt/action", "/api/bt/settings", "/api/bt/operation", "/api/audio/sync", "/api/device/name-follow", "/api/audio/eq", "/api/audio/output")
             dsp_only = ("/api/display/", "/api/bt/media_display", "/api/audio/volume_protection")
-            if args.product != "generic" and route in ("/eq", "/eq.html", "/api/eq", "/api/audio/sub", "/api/audio/biamp"):
+            if args.product == "dspbox-pro" and route in ("/eq", "/eq.html", "/software-eq.html", "/software-eq.js", "/software-eq.css") or args.product != "generic" and route in ("/api/eq", "/api/audio/sub", "/api/audio/biamp"):
                 self.send_body({"success": False, "error": "Unavailable on this product"}, status=404)
                 return True
             if (not anyplay and route.startswith(anyplay_only)) or (not dsp and route.startswith(dsp_only)):
                 self.send_body({"success": False, "error": "Unavailable on this product"}, status=404)
+                return True
+            if args.product == "generic" and route.startswith(("/api/system/time", "/api/device/night-mode")):
+                self.send_body({"success": False}, status=404)
                 return True
             return False
 
@@ -129,10 +169,26 @@ def main():
                     "wifi_ssid": state["wifi_ssid"], "wifi_rssi": -50, "wifi_channel": 6,
                     "wifi_phy": "802.11n", "ip": "192.0.2.10", "mac": "02:00:00:00:00:01",
                     "wifi_bssid": "02:00:00:00:00:02", "dual_supported": False,
-                    "eq_supported": args.product == "generic", "sub_supported": False,
+                    "eq_supported": args.product in ("generic", "anyplay-cube"), "sub_supported": False,
                     "network_access": network_access()}})
                 return
             if self.unavailable(route):
+                return
+            if route == "/api/system/time/zones":
+                self.send_body({"success": True, "version": "preview", "zones": ["UTC", "Asia/Shanghai", "Asia/Tokyo", "Europe/Berlin", "America/New_York"]})
+                return
+            if route == "/api/system/time":
+                self.send_body({"success": True, "time": time_status()})
+                return
+            if route == "/api/device/night-mode":
+                self.send_body({"success": True, "night": night_status()})
+                return
+            if route == "/api/audio/output":
+                self.send_body({"success": True, "output": state["output"]})
+                return
+            if route == "/api/audio/eq":
+                code, payload = eq.get()
+                self.send_body(payload, status=code)
                 return
             if route == "/api/device/name-follow":
                 self.send_body(name_follow_status())
@@ -184,7 +240,7 @@ def main():
                 self.send_body({"success": False, "error": "Unknown preview API"}, status=404)
                 return
             if route in ("/eq", "/logs", "/speedtest"):
-                self.path = route + ".html"
+                self.path = "/software-eq.html" if route == "/eq" and anyplay else route + ".html"
             super().do_GET()
 
         def do_POST(self):
@@ -207,7 +263,40 @@ def main():
                 name_follow_status()
                 self.send_body({"success": True})
                 return
+            if route == "/__test__/eq":
+                eq.configure(values)
+                self.send_body({"success": True})
+                return
             if self.unavailable(route):
+                return
+            if route == "/api/audio/eq":
+                code, payload = eq.post(values)
+                self.send_body(payload, status=code)
+                return
+            if route in ("/api/system/time", "/api/system/time/sync"):
+                if state["time_error"]:
+                    self.send_body({"success": False}, status=500)
+                    return
+                if route.endswith("/sync"):
+                    state["time_trusted"] = True
+                elif not values.get("only_if_unset") or state["timezone"] is None:
+                    state["timezone"] = values.get("timezone")
+                    state["timezone_source"] = "browser" if values.get("only_if_unset") else "manual"
+                self.send_body({"success": True, "time": time_status()})
+                return
+            if route == "/api/device/night-mode":
+                if state["night_error"]:
+                    self.send_body({"success": False}, status=500)
+                    return
+                state["night"].update(values)
+                self.send_body({"success": True, "night": night_status()})
+                return
+            if route == "/api/audio/output":
+                if state["output_error"]:
+                    self.send_body({"success": False}, status=500)
+                    return
+                state["output"].update(values)
+                self.send_body({"success": True, "output": state["output"]})
                 return
             if route == "/api/device/name-follow":
                 if set(values) != {"enabled"} or not isinstance(values["enabled"], bool):

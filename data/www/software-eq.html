@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title data-i18n="eq_header">Equalizer</title>
+<script src="/ui.js"></script><script src="/brand.js"></script><script src="/lang.js"></script>
+<link rel="stylesheet" href="/theme.css"><link rel="stylesheet" href="/software-eq.css">
+<script src="/software-eq.js" defer></script>
+</head><body class="standalone software-eq-page">
+<main class="wrap wrap-wide">
+<div class="preferences shell-preferences">
+<label class="preference"><span data-i18n="theme_label">Appearance</span><select data-theme-select disabled onchange="setTheme(this.value)"><option value="system" data-i18n="theme_system">System</option><option value="light" data-i18n="theme_light">Light</option><option value="dark" data-i18n="theme_dark">Dark</option></select></label>
+<label class="preference"><span data-i18n="language_label">Language</span><select id="lang-select" onchange="setLang(this.value)"><option value="zh">中文</option><option value="en">English</option></select></label>
+</div>
+<header class="header"><p class="eyebrow" data-product-name></p><h1 data-i18n="eq_header">Equalizer</h1></header>
+<nav class="nav"><a id="eq-back" href="/#audio" data-i18n="nav_back_to_settings">Back to settings</a></nav>
+<div id="eq-notice" role="status" aria-live="polite"></div>
+<fieldset id="eq-controls" disabled>
+<section class="card eq-toolbar">
+<label><span data-i18n="seq_preset">Sound profile</span><select id="eq-preset" aria-label="Sound profile" data-i18n-aria-label="seq_preset"></select></label>
+<label><span data-i18n="seq_mode">Controls</span><select id="eq-mode"><option value="standard" data-i18n="seq_standard">Standard</option><option value="advanced" data-i18n="seq_advanced">Advanced</option></select></label>
+</section>
+<section class="card">
+<h2 data-i18n="seq_response">EQ response</h2>
+<svg id="eq-curve" viewBox="0 0 720 260" role="img" aria-labelledby="eq-curve-title eq-curve-desc">
+<title id="eq-curve-title" data-i18n="seq_response">EQ response</title><desc id="eq-curve-desc" data-i18n="seq_curve_help">Calculated equalizer response, not a measurement of the speaker.</desc>
+<g id="eq-grid"></g><path id="eq-response-line" fill="none"/><path id="eq-output-line" fill="none"/>
+</svg>
+<div class="eq-legend"><span class="eq-key" data-i18n="seq_curve_eq">EQ</span><span class="eq-key eq-key-output" data-i18n="seq_curve_output">With headroom</span><span id="eq-headroom"></span></div>
+<p class="hint" data-i18n="seq_curve_help">Calculated equalizer response, not a measurement of the speaker.</p>
+</section>
+<section class="card">
+<h2 data-i18n="seq_adjust">Adjust sound</h2>
+<div id="eq-sliders-scroll" class="eq-slider-scroll" tabindex="0" role="region" data-i18n-aria-label="seq_adjust" aria-label="Adjust sound"><div id="eq-sliders"></div></div>
+<p class="hint" id="eq-empty" hidden data-i18n="seq_empty">Enable a band in Advanced to start adjusting.</p>
+<p class="hint" data-i18n="seq_live_hint">Changes play immediately while this page is open. Save to keep them.</p>
+</section>
+<section class="card" id="eq-advanced" hidden>
+<h2 data-i18n="seq_filters">Filter settings</h2>
+<div id="eq-filter-list"></div>
+</section>
+<div class="eq-save-bar"><button class="btn btn-primary" id="eq-save" disabled data-i18n="btn_save">Save</button><button class="btn btn-secondary" id="eq-cancel" disabled data-i18n="seq_discard">Discard changes</button><span id="eq-save-state" role="status"></span></div>
+</fieldset>
+<button class="btn btn-secondary" id="eq-retry" hidden data-i18n="btn_retry">Retry</button>
+</main>
+<dialog id="eq-leave-dialog" aria-labelledby="eq-leave-title" aria-describedby="eq-leave-help">
+<form method="dialog"><h2 id="eq-leave-title" data-i18n="seq_leave">Unsaved changes</h2>
+<p id="eq-leave-help" data-i18n="seq_leave_help">Save your sound settings before leaving, or discard these changes.</p>
+<div class="actions"><button id="eq-leave-cancel" class="btn btn-secondary" value="cancel" data-i18n="seq_leave_cancel">Keep editing</button><button id="eq-leave-discard" class="btn btn-secondary" value="discard" data-i18n="seq_leave_discard">Discard and leave</button><button id="eq-leave-save" class="btn btn-primary" value="save" data-i18n="seq_leave_save">Save and leave</button></div>
+</form></dialog>
+</body></html>

@@ -116,12 +116,14 @@ def stage_assets(product, destination):
     shutil.copytree(ROOT / "data", destination, dirs_exist_ok=True)
     if product != "anyplay-cube":
         (destination / "www" / "anyplay.js").unlink(missing_ok=True)
+        for name in ("software-eq.html", "software-eq.js", "software-eq.css"):
+            (destination / "www" / name).unlink(missing_ok=True)
     (destination / ".product-stage").touch()
     (destination / "www").mkdir(exist_ok=True)
     write_json(destination / "www" / "product-manifest.json", {
         "product_id": product, "product_version": product_version(product),
         "upstream_version": (ROOT / "version.txt").read_text().strip(),
-        "webui_schema": 2,
+        "webui_schema": 3,
     })
 
 
@@ -142,6 +144,7 @@ def build(product, fresh=False):
     segments = flash_segments(product)
     write_json(directory / "product-build.json", {
         "product_id": product, "product_version": product_version(product),
+        "webui_schema": 3,
         "upstream_version": (ROOT / "version.txt").read_text().strip(),
         "idf_version": IDF_VERSION, "source": after,
         "fresh_defaults": fresh,
@@ -315,7 +318,7 @@ def package(product, transmitter_manifest=None):
     for address, path in packaged_segments:
         merge_args.extend([hex(address), path])
     run(merge_args)
-    metadata.update({"schema_version": 1, "display_name": PRODUCTS[product], "chip": "esp32s3",
+    metadata.update({"schema_version": 1, "webui_schema": 3, "display_name": PRODUCTS[product], "chip": "esp32s3",
                      "flash": flash["flash_settings"], "psram": "octal-80MHz",
                      "upgrade_preserves_nvs": True, "factory_overwrites_nvs": True,
                      "segments": [{"address": hex(address), "file": path.relative_to(output).as_posix()}
@@ -326,6 +329,10 @@ def package(product, transmitter_manifest=None):
         metadata["transmitter"] = copy_transmitter(transmitter_manifest, output / "transmitter")
     (output / "README.txt").write_text(
         f"{PRODUCTS[product]} {product_version(product)} / ESP-IDF {IDF_VERSION}\n\n"
+        "WebUI schema 3: install the app AND matching SPIFFS for this upgrade.\n"
+        + ("Cube native USB GPIO19/20 now uses USB Host; the USB Serial/JTAG secondary console is disabled.\n"
+           "UART0 logging remains available. USB speakers require properly powered Host/OTG wiring.\n\n"
+           if product == "anyplay-cube" else "\n") +
         "FIRST MIGRATION / EXISTING DEVICE (keeps Wi-Fi, pairing and other NVS settings):\n"
         "  Run from this package directory, replacing PORT with the verified device port:\n"
         "  python -m esptool --chip esp32s3 --port PORT write_flash @upgrade-flash-args.txt\n"

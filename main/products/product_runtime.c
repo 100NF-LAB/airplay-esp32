@@ -4,6 +4,11 @@
 #include "bt_uart.h"
 #include "bt_output_policy.h"
 #include "name_follow.h"
+#include "software_eq.h"
+#include "output_route.h"
+#endif
+#if defined(CONFIG_PRODUCT_ANYPLAY_CUBE) || defined(CONFIG_PRODUCT_DSPBOX_PRO)
+#include "night_mode.h"
 #endif
 #if defined(CONFIG_PRODUCT_DSPBOX_PRO)
 #include "bt_soc_uart.h"
@@ -11,7 +16,10 @@
 
 esp_err_t product_runtime_init(void) {
 #if defined(CONFIG_PRODUCT_ANYPLAY_CUBE)
-  esp_err_t err = name_follow_init();
+  esp_err_t err = software_eq_init();
+  if (err != ESP_OK)
+    return err;
+  err = name_follow_init();
   return err == ESP_OK ? bt_uart_init() : err;
 #else
   return ESP_OK;
@@ -87,6 +95,11 @@ void product_output_progress(uint32_t sample_rate, uint8_t slot_bits) {
 }
 int32_t product_output_gain_q15(int32_t normal_q15) {
 #if defined(CONFIG_PRODUCT_ANYPLAY_CUBE)
+  if (output_route_is_transitioning())
+    return 0;
+  normal_q15 = night_mode_limit_q15(normal_q15);
+  if (output_route_is_usb())
+    return bt_output_policy_local_muted() ? 0 : normal_q15;
   return bt_output_policy_get_q15(normal_q15);
 #else
   return normal_q15;

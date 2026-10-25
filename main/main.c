@@ -2,6 +2,13 @@
 #include "audio_receiver.h"
 #include "buttons.h"
 #include "product_runtime.h"
+#if defined(CONFIG_PRODUCT_ANYPLAY_CUBE) || defined(CONFIG_PRODUCT_DSPBOX_PRO)
+#include "device_time.h"
+#include "night_mode.h"
+#endif
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+#include "output_route.h"
+#endif
 #include "spiram_task.h"
 #include "display.h"
 #include "dns_server.h"
@@ -153,6 +160,9 @@ static void network_monitor_task(void *pvParameters) {
 
     had_eth = eth_up;
     has_network = eth_up || wifi_is_connected();
+#if defined(CONFIG_PRODUCT_ANYPLAY_CUBE) || defined(CONFIG_PRODUCT_DSPBOX_PRO)
+    device_time_network_changed(has_network);
+#endif
 
     if (has_network == had_network) {
       continue;
@@ -295,6 +305,23 @@ void app_main(void) {
   log_stream_init();
   ESP_ERROR_CHECK(playback_control_init());
   led_init();
+#if defined(CONFIG_PRODUCT_ANYPLAY_CUBE) || defined(CONFIG_PRODUCT_DSPBOX_PRO)
+  esp_err_t time_err = device_time_init();
+  if (time_err != ESP_OK) {
+    ESP_LOGE(TAG, "Date/time service failed: %s", esp_err_to_name(time_err));
+  }
+  esp_err_t night_err = night_mode_init();
+  if (night_err != ESP_OK) {
+    ESP_LOGE(TAG, "Night service failed: %s", esp_err_to_name(night_err));
+  }
+#endif
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+  esp_err_t output_err = output_route_init();
+  if (output_err != ESP_OK) {
+    ESP_LOGE(TAG, "USB output unavailable; using Bluetooth: %s",
+             esp_err_to_name(output_err));
+  }
+#endif
 
   // Initialize board-specific hardware (includes I2C/SPI bus for display and
   // DAC)
@@ -381,6 +408,9 @@ void app_main(void) {
                      NULL);
 
   bool connected = eth_available || wifi_is_connected();
+#if defined(CONFIG_PRODUCT_ANYPLAY_CUBE) || defined(CONFIG_PRODUCT_DSPBOX_PRO)
+  device_time_network_changed(connected);
+#endif
   if (connected) {
     start_airplay_services();
   }

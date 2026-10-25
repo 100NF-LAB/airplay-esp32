@@ -28,3 +28,6 @@ void bt_uart_track_reset(void);
 void bt_uart_volume_changed(float airplay_db);
 /* Successful I2S writes publish output health without waiting for control. */
 void bt_uart_output_progress(uint32_t sample_rate, uint8_t slot_bits);
+/* Route gate stops media without disconnecting the paired Bluetooth speaker. */
+void bt_uart_set_output_enabled(bool enabled);
+bool bt_uart_output_quiet(void);

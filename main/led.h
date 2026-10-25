@@ -46,3 +46,6 @@ esp_err_t led_set_brightness(uint8_t brightness);
  * Get current LED brightness (0–255).
  */
 uint8_t led_get_brightness(void);
+
+/* Temporary cap; does not overwrite the user's persisted brightness. */
+void led_set_runtime_limit_percent(uint8_t percent);

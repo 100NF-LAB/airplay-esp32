@@ -743,6 +743,45 @@ function getLang() {
   return I18N[l] ? l : cur;
 }
 
+Object.assign(I18N.zh, {
+  card_datetime:'日期与时间', timezone_label:'时区', timezone_unset:'尚未设置',
+  timezone_save:'保存时区', timezone_current:'使用当前设备时区', time_sync:'立即同步',
+  time_unsynced:'尚未同步', time_syncing:'正在同步时间…', time_synced:'已同步',
+  time_offline:'网络未连接', time_retry:'时间同步失败，将自动重试。',
+  time_zone_needed:'请选择时区，或使用当前手机、电脑的时区。',
+  timezone_unknown:'无法识别当前设备时区，请手动选择。',
+  card_night_mode:'夜间模式', night_enable:'按时段启用', night_start:'开始时间', night_end:'结束时间',
+  night_volume:'最大音量', night_led:'指示灯最大亮度', night_active:'夜间模式已生效',
+  night_waiting:'等待时间同步，夜间计划暂未生效。', night_scheduled:'未到设定时段', night_off:'夜间模式已关闭',
+  night_invalid_time:'请填写不同的开始时间和结束时间。',
+  card_software_eq:'均衡器', software_eq_help:'调整蓝牙和 USB 输出的音色。',
+  card_output:'音频输出', usb_auto_label:'自动切换到 USB',
+  usb_auto_help:'连接兼容的 USB 音频设备后切换，拔出后返回蓝牙。',
+  output_bluetooth:'蓝牙输出', output_usb:'USB 输出', output_switching:'正在切换输出…',
+  output_incompatible:'此 USB 设备暂不支持，继续使用蓝牙。',
+  output_failed:'USB 输出暂不可用。', output_unavailable:'无法读取输出状态，请重试。',
+  output_reconnect:'USB 输出已暂停，请拔下并重新连接 USB 设备。'
+});
+Object.assign(I18N.en, {
+  card_datetime:'Date and time', timezone_label:'Time zone', timezone_unset:'Not set',
+  timezone_save:'Save time zone', timezone_current:'Use this device’s time zone', time_sync:'Sync now',
+  time_unsynced:'Not synced yet', time_syncing:'Syncing time…', time_synced:'Synced',
+  time_offline:'Network disconnected', time_retry:'Time sync failed. Retrying automatically.',
+  time_zone_needed:'Choose a time zone or use the one from this phone or computer.',
+  timezone_unknown:'This device’s time zone could not be detected. Choose one from the list.',
+  card_night_mode:'Night mode', night_enable:'Use a nightly schedule', night_start:'Start time', night_end:'End time',
+  night_volume:'Maximum volume', night_led:'Maximum indicator brightness', night_active:'Night mode is active',
+  night_waiting:'Waiting for time sync. The night schedule is not active yet.', night_scheduled:'Outside the scheduled hours', night_off:'Night mode is off',
+  night_invalid_time:'Enter different start and end times.',
+  card_software_eq:'Equalizer', software_eq_help:'Adjust the sound for Bluetooth and USB output.',
+  card_output:'Audio output', usb_auto_label:'Switch to USB automatically',
+  usb_auto_help:'Use a compatible USB audio device when connected. Return to Bluetooth when unplugged.',
+  output_bluetooth:'Bluetooth output', output_usb:'USB output', output_switching:'Switching output…',
+  output_incompatible:'This USB device is not supported yet. Bluetooth remains active.',
+  output_failed:'USB output is currently unavailable.', output_unavailable:'Could not read the output status. Please retry.',
+  output_reconnect:'USB output is paused. Unplug and reconnect the USB device.'
+});
+
 /* Apply the dictionary to the page: translate every [data-i18n] (textContent)
  * and [data-i18n-placeholder] (placeholder), sync the switcher, then unhide the
  * body. Pages may set window.onLangChange to refresh JS-set text live. */

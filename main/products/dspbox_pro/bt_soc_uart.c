@@ -18,6 +18,7 @@
 
 #include "bt_soc_uart.h"
 #include "volume_protection.h"
+#include "night_mode.h"
 
 #include "audio_receiver.h"
 #include "dac.h"
@@ -111,7 +112,8 @@ static TaskHandle_t s_task = NULL;
 static uint8_t s_saved_mode = 0;
 static uint8_t s_saved_vol = 0;
 static bool s_have_saved = false;
-static uint8_t s_last_vol = 0xFF;    // last volume we wrote
+static uint8_t s_last_vol = 0xFF; // last volume we wrote
+static int64_t s_volume_command_us;
 static uint8_t s_polled_vol = 0xFF;  // last volume read from SoC
 static uint8_t s_polled_mode = 0xFF; // last mode read from SoC
 static uint8_t s_polled_eq = 0xFF;   // last EQ profile index (0-based)
@@ -310,7 +312,9 @@ static int recv_frame(uint8_t *control, uint8_t *data, TickType_t timeout) {
   return (int)len;
 }
 
-static esp_err_t bp1048_set_volume(uint8_t v, bool force) {
+/* Only the bounded poll ramp may temporarily write above the final night cap.
+ */
+static esp_err_t bp1048_write_volume(uint8_t v, bool force) {
   if (!force && v == s_last_vol) {
     return ESP_OK;
   }
@@ -330,9 +334,14 @@ static esp_err_t bp1048_set_volume(uint8_t v, bool force) {
     return ESP_FAIL;
   }
   s_last_vol = v;
+  s_volume_command_us = esp_timer_get_time();
   s_polled_vol = v; // avoid echo as external change
   ESP_LOGI(TAG, "volume set %u/32 (%u%%)", v, bp1048_vol_to_percent(v));
   return ESP_OK;
+}
+
+static esp_err_t bp1048_set_volume(uint8_t v, bool force) {
+  return bp1048_write_volume(night_mode_limit_steps(v, BP1048_VOL_MAX), force);
 }
 
 static esp_err_t bp1048_set_mode(uint8_t m) {
@@ -954,6 +963,31 @@ static bp1048_state_t poll_status(bp1048_state_t coex, TickType_t *wake_at) {
   uint8_t eq = 0xFF;
   if (bp1048_read_status(&mode, &vol, &eq) != ESP_OK) {
     return coex;
+  }
+  /* A genuine knob change may release the post-night hold. Ignore our own
+   * write echo and the settling interval, then enforce the current ceiling
+   * for every local source, even when no mode transition occurred. */
+  if (mode == s_polled_mode && s_expect_mode == 0xFF && s_polled_vol != 0xFF &&
+      vol != s_polled_vol && vol != s_last_vol &&
+      esp_timer_get_time() - s_volume_command_us > 500000)
+    night_mode_user_volume_changed();
+  bool mode_change =
+      mode != s_polled_mode &&
+      !(s_expect_mode != 0xFF && esp_timer_get_time() < s_mode_settle_us &&
+        mode != s_expect_mode) &&
+      !(s_expect_mode != 0xFF && mode == s_expect_mode);
+  uint8_t night_capped = dspbox_night_poll_target(
+      vol, night_mode_limit_steps(BP1048_VOL_MAX, BP1048_VOL_MAX), mode_change,
+      mode_change ? volume_protect_percent() : 100);
+  if (s_last_vol != 0xFF && night_capped > s_last_vol &&
+      esp_timer_get_time() - s_volume_command_us <= 500000)
+    night_capped = s_last_vol; /* delayed status must not reverse our ramp */
+  if (night_capped != vol &&
+      bp1048_write_volume(night_capped, true) == ESP_OK) {
+    vol = night_capped;
+    if (s_have_saved && s_saved_vol > vol)
+      s_saved_vol = vol;
+    emit_volume_percent(bp1048_vol_to_percent(vol));
   }
   if (mode != s_polled_mode) {
     // After we command a mode, the SoC may still report the previous one for

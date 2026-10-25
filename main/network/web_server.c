@@ -21,10 +21,15 @@
 #include "log_stream.h"
 #include "rtsp_server.h"
 #include "audio_output.h"
+#if defined(CONFIG_PRODUCT_ANYPLAY_CUBE) || defined(CONFIG_PRODUCT_DSPBOX_PRO)
+#include "time_night_api.h"
+#endif
 #ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
 #include "bt_uart.h"
 #include "name_follow.h"
 #include "name_follow_api.h"
+#include "software_eq_api.h"
+#include "output_route_api.h"
 #endif
 #include "esp_app_desc.h"
 #include "esp_timer.h"
@@ -1168,6 +1173,25 @@ static esp_err_t product_manifest_handler(httpd_req_t *req) {
                            "application/json");
 }
 
+#if defined(CONFIG_PRODUCT_ANYPLAY_CUBE) || defined(CONFIG_PRODUCT_DSPBOX_PRO)
+static esp_err_t device_features_js_handler(httpd_req_t *req) {
+  return serve_spiffs_file(req, "/spiffs/www/device-features.js",
+                           "application/javascript");
+}
+#endif
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+static esp_err_t software_eq_page_handler(httpd_req_t *req) {
+  return serve_spiffs_file(req, "/spiffs/www/software-eq.html", "text/html");
+}
+static esp_err_t software_eq_js_handler(httpd_req_t *req) {
+  return serve_spiffs_file(req, "/spiffs/www/software-eq.js",
+                           "application/javascript");
+}
+static esp_err_t software_eq_css_handler(httpd_req_t *req) {
+  return serve_spiffs_file(req, "/spiffs/www/software-eq.css", "text/css");
+}
+#endif
+
 static void product_metadata(cJSON *info) {
   const esp_app_desc_t *app = esp_app_get_description();
   cJSON_AddStringToObject(info, "product_id", PRODUCT_ID);
@@ -1175,13 +1199,24 @@ static void product_metadata(cJSON *info) {
   cJSON_AddStringToObject(info, "device_model_disp", CONFIG_DEVICE_MODEL_DISP);
   cJSON_AddStringToObject(info, "firmware_version", app->version);
   cJSON_AddStringToObject(info, "airplay_version", UPSTREAM_VERSION);
-  cJSON_AddNumberToObject(info, "webui_schema", 2);
+  cJSON_AddNumberToObject(info, "webui_schema", 3);
   cJSON *capabilities = cJSON_AddObjectToObject(info, "capabilities");
+#if defined(CONFIG_PRODUCT_ANYPLAY_CUBE) || defined(CONFIG_PRODUCT_DSPBOX_PRO)
+  cJSON_AddBoolToObject(capabilities, "datetime", true);
+  cJSON_AddBoolToObject(capabilities, "night_mode", true);
+#else
+  cJSON_AddBoolToObject(capabilities, "datetime", false);
+  cJSON_AddBoolToObject(capabilities, "night_mode", false);
+#endif
 #ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+  cJSON_AddBoolToObject(capabilities, "software_eq", true);
+  cJSON_AddBoolToObject(capabilities, "usb_host", true);
   cJSON_AddBoolToObject(capabilities, "bt_transmitter", true);
   cJSON_AddBoolToObject(capabilities, "audio_sync", true);
   cJSON_AddBoolToObject(capabilities, "name_follow", true);
 #else
+  cJSON_AddBoolToObject(capabilities, "software_eq", false);
+  cJSON_AddBoolToObject(capabilities, "usb_host", false);
   cJSON_AddBoolToObject(capabilities, "bt_transmitter", false);
   cJSON_AddBoolToObject(capabilities, "audio_sync", false);
   cJSON_AddBoolToObject(capabilities, "name_follow", false);
@@ -1838,7 +1873,7 @@ static esp_err_t system_info_handler(httpd_req_t *req) {
                           reset_reason_str(esp_reset_reason()));
   cJSON_AddNumberToObject(info, "uptime_s",
                           (double)(esp_timer_get_time() / 1000000));
-#ifdef CONFIG_DAC_TAS58XX
+#if defined(CONFIG_DAC_TAS58XX) || defined(CONFIG_PRODUCT_ANYPLAY_CUBE)
   cJSON_AddBoolToObject(info, "eq_supported", true);
 #else
   cJSON_AddBoolToObject(info, "eq_supported", false);
@@ -2169,12 +2204,16 @@ esp_err_t web_server_start(uint16_t port) {
   config.max_uri_handlers += 2; // /ui.js + hostname POST
   config.max_uri_handlers += 1; // product SPIFFS identity
   config.max_uri_handlers += 2; // wifi config GET + system restart GET
+#if defined(CONFIG_PRODUCT_ANYPLAY_CUBE) || defined(CONFIG_PRODUCT_DSPBOX_PRO)
+  config.max_uri_handlers += 7; // shared feature script, time (4), night (2)
+#endif
 #ifdef CONFIG_PRODUCT_DSPBOX_PRO
   config.max_uri_handlers += 2; // volume protection get/post
 #endif
 #ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
   config.max_uri_handlers += 10; // cached Bluetooth, sync and product script
   config.max_uri_handlers += 2;  // name follow get/post
+  config.max_uri_handlers += 7;  // software EQ page/JS/CSS/API and output API
 #endif
 #ifdef DAC_HAS_SUB_OFFSET
   config.max_uri_handlers += 2; // sub level get/post
@@ -2366,6 +2405,38 @@ esp_err_t web_server_start(uint16_t port) {
                                    .handler = language_post_handler};
   httpd_register_uri_handler(s_server, &language_post_uri);
 
+#if defined(CONFIG_PRODUCT_ANYPLAY_CUBE) || defined(CONFIG_PRODUCT_DSPBOX_PRO)
+  const httpd_uri_t device_routes[] = {
+      {.uri = "/device-features.js",
+       .method = HTTP_GET,
+       .handler = device_features_js_handler},
+      {.uri = "/api/system/time",
+       .method = HTTP_GET,
+       .handler = time_api_get_handler},
+      {.uri = "/api/system/time",
+       .method = HTTP_POST,
+       .handler = time_api_post_handler},
+      {.uri = "/api/system/time/sync",
+       .method = HTTP_POST,
+       .handler = time_api_sync_handler},
+      {.uri = "/api/system/time/zones",
+       .method = HTTP_GET,
+       .handler = time_api_zones_handler},
+      {.uri = "/api/device/night-mode",
+       .method = HTTP_GET,
+       .handler = night_api_get_handler},
+      {.uri = "/api/device/night-mode",
+       .method = HTTP_POST,
+       .handler = night_api_post_handler},
+  };
+  for (unsigned i = 0; i < sizeof(device_routes) / sizeof(device_routes[0]);
+       ++i) {
+    err = httpd_register_uri_handler(s_server, &device_routes[i]);
+    if (err != ESP_OK)
+      return err;
+  }
+#endif
+
 #ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
   httpd_uri_t audio_sync_get_uri = {.uri = "/api/audio/sync",
                                     .method = HTTP_GET,
@@ -2378,6 +2449,25 @@ esp_err_t web_server_start(uint16_t port) {
   httpd_register_uri_handler(s_server, &audio_sync_post_uri);
 
   const httpd_uri_t bt_routes[] = {
+      {.uri = "/eq", .method = HTTP_GET, .handler = software_eq_page_handler},
+      {.uri = "/software-eq.js",
+       .method = HTTP_GET,
+       .handler = software_eq_js_handler},
+      {.uri = "/software-eq.css",
+       .method = HTTP_GET,
+       .handler = software_eq_css_handler},
+      {.uri = "/api/audio/eq",
+       .method = HTTP_GET,
+       .handler = software_eq_api_get_handler},
+      {.uri = "/api/audio/eq",
+       .method = HTTP_POST,
+       .handler = software_eq_api_post_handler},
+      {.uri = "/api/audio/output",
+       .method = HTTP_GET,
+       .handler = output_route_api_get_handler},
+      {.uri = "/api/audio/output",
+       .method = HTTP_POST,
+       .handler = output_route_api_post_handler},
       {.uri = "/api/device/name-follow",
        .method = HTTP_GET,
        .handler = name_follow_api_get_handler},

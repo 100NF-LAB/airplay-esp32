@@ -115,7 +115,8 @@ async function layoutMatrix(browser, product, base) {
             assert.equal(await page.locator('html').getAttribute('data-theme'), effective);
             assert.deepEqual(await page.locator('nav [data-tab]:visible').evaluateAll(elements => elements.map(el => el.dataset.tab)), tabsFor(product));
             assert.equal(await page.locator('#hostname-card').evaluate(el => el.closest('.tab-panel').id), 'panel-general');
-            assert.equal(await page.locator('#eq-link').isVisible(), false, 'Neither product has EQ');
+            assert.equal(await page.locator('#eq-link').isVisible(), false, 'Generic hardware EQ shortcut is isolated');
+            assert.equal(await page.locator('#software-eq-card').evaluate(el => el.hidden), product !== 'anyplay-cube');
             if (product === 'anyplay-cube') {
               for (const id of ['bt-codec', 'bt-volume-sync', 'audio-sync-offset', 'chan-mode'])
                 assert.equal(await page.locator('#' + id).evaluate(el => el.closest('.tab-panel').id), 'panel-audio', `${id} belongs to Audio`);
@@ -125,7 +126,7 @@ async function layoutMatrix(browser, product, base) {
               const visibleCopy = await page.locator(`#panel-${name}`).innerText();
               assert(!/\?{3,}/.test(visibleCopy), 'UTF-8 content corrupted');
               assert(!/speaker_absolute_volume|LOCAL DEVICE CONTROL|本地设备控制|音频与显示设置/.test(visibleCopy), 'Internal or obsolete copy remains visible');
-              if (product === 'anyplay-cube') assert(!/屏幕|息屏|均衡器|Equalizer/.test(visibleCopy), 'Cube shows unsupported controls');
+              if (product === 'anyplay-cube') assert(!/屏幕|息屏/.test(visibleCopy), 'Cube shows unsupported controls');
               const label = `${product}-${size}-${name}-${lang}-${theme}`, metrics = await layout(page, label);
               await page.screenshot({ path: path.join(output, `${label}.png`), fullPage: true, animations: 'disabled' });
               results.push({ product, size, lang, theme, page: name, ...metrics });
@@ -350,12 +351,13 @@ async function behavior(browser, product, base) {
     await setState({ manifest: { product_id: 'different-product' } }); await page.reload({ waitUntil: 'networkidle' }); assert.equal(await page.locator('#hostname-save').isDisabled(), true);
     await setState({ manifest: {} });
     await page.route('**/ui.js', route => route.fulfill({ status: 404, contentType: 'text/plain', body: 'Not found' }));
-    await page.route('**/brand.js', async route => { const response = await route.fetch(); await route.fulfill({ response, body: (await response.text()).replace(/"webui_schema":\s*2/, '"webui_schema":1') }); });
+    await page.route('**/brand.js', async route => { const response = await route.fetch(); await route.fulfill({ response, body: (await response.text()).replace(/"webui_schema":\s*3/, '"webui_schema":1') }); });
     await page.goto(base, { waitUntil: 'networkidle' });
     assert.equal(await page.locator('#assets-msg').isVisible(), true); assert.equal(await page.locator('#hostname-save').isDisabled(), true); assert.equal(await page.locator('#theme-select').isDisabled(), true);
     await page.locator('#lang-select').selectOption('en', { force: true }); assert.equal(await page.locator('html').getAttribute('lang'), 'en', 'Base page remains usable without shared script');
     await page.unroute('**/ui.js'); await page.unroute('**/brand.js'); assert.deepEqual(errors, [], `${product}: behavior errors`);
-    assert.equal((await context.request.get(base + 'eq')).status(), 404); assert.equal((await context.request.get(base + 'api/eq')).status(), 404);
+    assert.equal((await context.request.get(base + 'eq')).status(), product === 'anyplay-cube' ? 200 : 404);
+    assert.equal((await context.request.get(base + 'api/eq')).status(), 404);
     const blocked = await browser.newContext({ viewport: viewports.mobile, colorScheme: 'dark' });
     await blocked.addInitScript(() => { Storage.prototype.getItem = Storage.prototype.setItem = () => { throw new DOMException('Storage denied', 'SecurityError'); }; });
     const restricted = await blocked.newPage(), blockedErrors = []; restricted.on('pageerror', error => blockedErrors.push(error.message));
@@ -364,7 +366,7 @@ async function behavior(browser, product, base) {
     assert.equal(await restricted.locator('html').getAttribute('lang'), 'en'); assert.equal(await restricted.locator('html').getAttribute('data-theme'), 'light');
     await layout(restricted, `${product}-storage-disabled`); assert.deepEqual(blockedErrors, []); await blocked.close();
     return { product, hostnameWrites: writes.length, errors, storageBlockedErrors: blockedErrors, themes: true, customMenus: true,
-      confirmation: true, restart: true, restore: true, mismatch: true, equalizerAbsent: true };
+      confirmation: true, restart: true, restore: true, mismatch: true, equalizerIsolated: true };
   } finally { await context.close(); }
 }
 (async () => {

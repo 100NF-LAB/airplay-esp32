@@ -70,7 +70,7 @@ async function verifyProduct(product, capabilities) {
     localStorage: { getItem: () => null, setItem() {} }, navigator: {},
     matchMedia: () => ({ matches: false, addEventListener() {} }),
     PRODUCT_ID: product, PRODUCT_CAPABILITIES: capabilities,
-    DEVICE_MODEL_DISP: displayName, FIRMWARE_VERSION: '1.2.3', UPSTREAM_VERSION: '0.99', WEBUI_SCHEMA: 2,
+    DEVICE_MODEL_DISP: displayName, FIRMWARE_VERSION: '1.2.3', UPSTREAM_VERSION: '0.99', WEBUI_SCHEMA: 3,
     setTimeout(fn, delay) { timers.push({ fn, delay }); return timers.length; },
     clearTimeout() {}, setInterval() {}, addEventListener() {}, confirm: () => true,
     t: key => key,
@@ -83,7 +83,7 @@ async function verifyProduct(product, capabilities) {
       let data = { success: true };
       if (url === '/product-manifest.json') data = {
         product_id: product, product_version: '1.2.3', upstream_version: '0.99',
-        webui_schema: 2, ...assetOverride,
+        webui_schema: 3, ...assetOverride,
       };
       if (url === '/api/system/info') data.info = {
         product_id: product, capabilities, device_name: 'My speaker',

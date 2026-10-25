@@ -8,6 +8,9 @@
 #include "ptp_clock.h"
 #include "rtsp_events.h"
 #include "settings.h"
+#if defined(CONFIG_PRODUCT_ANYPLAY_CUBE) || defined(CONFIG_PRODUCT_DSPBOX_PRO)
+#include "night_mode.h"
+#endif
 
 rtsp_conn_t *rtsp_conn_create(void) {
   rtsp_conn_t *conn = calloc(1, sizeof(rtsp_conn_t));
@@ -119,6 +122,11 @@ void rtsp_conn_set_volume(rtsp_conn_t *conn, float volume_db) {
   }
 
   conn->volume_db = volume_db;
+#if defined(CONFIG_PRODUCT_ANYPLAY_CUBE) || defined(CONFIG_PRODUCT_DSPBOX_PRO)
+  /* This setter is entered by a new source/button volume request. Cached
+   * settings replay and status polling must not release a post-night hold. */
+  night_mode_user_volume_changed();
+#endif
 
   // AirPlay volume: 0 dB = max, -30 dB = mute
   // Use squared curve for better perceptual control

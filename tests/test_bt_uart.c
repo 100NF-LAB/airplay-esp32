@@ -30,6 +30,13 @@ static size_t strlcpy(char *destination, const char *source, size_t capacity) {
 
 struct host_queue { unsigned capacity, item_size, count; unsigned char *bytes; };
 static uint64_t host_time = 100000;
+static uint8_t host_night_limit = 100;
+static unsigned host_user_volume_changes;
+uint8_t night_mode_limit_steps(uint8_t requested, uint8_t maximum) {
+  uint8_t limit = host_night_limit * maximum / 100;
+  return requested > limit ? limit : requested;
+}
+void night_mode_user_volume_changed(void) { ++host_user_volume_changes; }
 static jmp_buf scheduler_exit;
 static unsigned scheduler_steps;
 static uint8_t written_frames[64][UART_FRAME_MAX_WIRE];
@@ -88,6 +95,7 @@ static void seed_cache(cache_t *cache, const char *text) {
   cJSON *j = cJSON_Parse(text); assert(j); cache_set(cache, j); cJSON_Delete(j);
 }
 static void reset_test(void) {
+  host_night_limit = 100; host_user_volume_changes = 0;
   reset_link("0123456789abcdef");
   host_time += 10000; written_count = 0;
   online = ready = initialized = true; boot_sync = false; next_id = 10;
@@ -451,6 +459,32 @@ static void test_track_metadata_bridge(void) {
   response("done", "{\"ready\":true,\"protocol\":\"A2DP-UART/1.2\",\"next_id\":313,\"features\":[\"avrcp_playback_position\",\"avrcp_metadata\"]}");
   assert(has_track && has_metadata);
 }
+static void test_night_physical_volume(void) {
+  reset_test(); seed_connected(); volume_sync = has_volume = true;
+  volume_dirty = false; bt_output_policy_set_mode(BT_OUTPUT_PHYSICAL);
+  seed_cache(&volume_cache,"{\"reported_volume\":100,\"avrcp_connected\":true,\"absolute_volume_supported\":true}");
+  host_night_limit = 60;
+  assert(handle_volume(host_time) && num(ack->args,"volume") == 92);
+  response("done","{\"reported_volume\":92,\"avrcp_connected\":true,\"absolute_volume_supported\":true}");
+  host_time += 100;
+  assert(handle_volume(host_time) && num(ack->args,"volume") == 84);
+  response("done","{\"reported_volume\":84,\"avrcp_connected\":true,\"absolute_volume_supported\":true}");
+  host_time += 100;
+  assert(handle_volume(host_time) && num(ack->args,"volume") == 76);
+  response("done","{\"reported_volume\":76,\"avrcp_connected\":true,\"absolute_volume_supported\":true}");
+  host_time += 100; assert(!handle_volume(host_time));
+  host_night_limit = 100; assert(!handle_volume(host_time));
+  parse_message("{\"v\":1,\"type\":\"evt\",\"boot\":\"0123456789abcdef\",\"seq\":1,\"event\":\"bt.volume.changed\",\"data\":{\"conn_id\":1,\"reported_volume\":77,\"reason\":\"notification\"}}");
+  assert(host_user_volume_changes == 1);
+  parse_message("{\"v\":1,\"type\":\"evt\",\"boot\":\"0123456789abcdef\",\"seq\":2,\"event\":\"bt.volume.changed\",\"data\":{\"conn_id\":1,\"reported_volume\":76,\"reason\":\"set_response\"}}");
+  assert(host_user_volume_changes == 1);
+  host_night_limit = 0; begin_handover();
+  bt_output_policy_report_applied_q15(0); quiet_at = host_time - 100;
+  seed_cache(&volume_cache,"{\"reported_volume\":76,\"avrcp_connected\":true,\"absolute_volume_supported\":true}");
+  assert(handle_volume(host_time) && num(ack->args,"volume") == 0);
+  response("done","{\"reported_volume\":0,\"avrcp_connected\":true,\"absolute_volume_supported\":true}");
+  assert(!volume_dirty && bt_output_policy_get_mode() == BT_OUTPUT_PHYSICAL);
+}
 int main(void) {
   assert(bt_uart_init() == ESP_OK);
   test_exact_frame_retry(); test_partial_crc_and_restart_handshake(); test_pairing_priority(); test_missing_completion_recovery();
@@ -464,5 +498,6 @@ int main(void) {
   test_track_progress_bridge();
   test_track_metadata_bridge();
   test_connected_name_identity();
+  test_night_physical_volume();
   puts("Bluetooth UART coordinator tests passed"); return 0;
 }

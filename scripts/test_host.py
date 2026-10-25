@@ -68,8 +68,19 @@ def main() -> int:
         destination = ROOT / "build-host-tests"
         destination.mkdir(exist_ok=True)
         common = [ROOT / "main", ROOT / "main/products", ROOT / "main/products/anyplay_cube",
-                  ROOT / "main/products/dspbox_pro"]
+                  ROOT / "main/products/dspbox_pro", ROOT / "main/services"]
         tests = [
+            ("test_software_eq_dsp", [ROOT / "main/audio"], [], []),
+            ("test_software_eq_service", [ROOT / "tests/software_eq_host", ROOT / "main/audio", cjson],
+             [cjson / "cJSON.c"], []),
+            ("test_usb_output_policy", [ROOT / "main/audio"], [], []),
+            ("test_output_route", [ROOT / "tests/usb_output_host", ROOT / "tests/hostname_api_host",
+                                   ROOT / "tests/bt_uart_host", ROOT / "main/audio", *common, cjson],
+             [cjson / "cJSON.c"], []),
+            ("test_usb_host_lifecycle", [ROOT / "tests/usb_lifecycle_host", ROOT / "tests/bt_uart_host",
+                                         ROOT / "main/audio", cjson], [cjson / "cJSON.c"], []),
+            ("test_time_night", [ROOT / "tests/time_night_host", ROOT / "tests/hostname_api_host",
+                                  ROOT / "tests/bt_uart_host", *common, cjson], [cjson / "cJSON.c"], []),
             ("test_bt_output_policy", common, [], []),
             ("test_bt_uart", [ROOT / "tests/bt_uart_host", *common, cjson],
              [ROOT / "main/products/anyplay_cube/uart_frame.c", cjson / "cJSON.c"], []),
@@ -99,7 +110,9 @@ def main() -> int:
             print(f"Building {name}", flush=True)
             subprocess.run(command, cwd=ROOT, check=True)
             subprocess.run([str(binary)], cwd=ROOT, check=True)
-        print(f"All {len(tests)} host test programs passed.")
+        subprocess.run([sys.executable, str(ROOT / "tests/run_led_night.py"),
+                        "--cc", args.cc or compiler[0]], cwd=ROOT, check=True)
+        print(f"All {len(tests)} host test programs and LED runtime checks passed.")
         return 0
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         print(f"Host checks failed: {error}", file=sys.stderr)

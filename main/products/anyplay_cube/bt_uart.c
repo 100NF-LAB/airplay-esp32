@@ -13,6 +13,7 @@
 #include "uart_frame.h"
 #include "settings.h"
 #include "name_follow.h"
+#include "night_mode.h"
 #include "driver/uart.h"
 #include "driver/gpio.h"
 #include "esp_log.h"
@@ -73,6 +74,7 @@ typedef struct request {
   char cmd[40];
   cJSON *args;
   uint32_t host, id, op, conn, volume_generation;
+  int32_t requested_mdb;
   purpose_t purpose;
   int index;
   uint64_t deadline, sent_at;
@@ -118,6 +120,8 @@ static bool pairing_active, format_ok, input_fault, desired_previous;
 static bool volume_dirty = true, volume_busy, gain_busy, boot_sync;
 static uint32_t play_epoch; /* Lock-free callback intent counter. */
 static bool desired_playing;
+static bool output_enabled = true;
+static bool output_quiet = true;
 static int32_t airplay_mdb = -30000;
 static uint32_t output_progress_ms, output_rate;
 static uint8_t output_slot_bits;
@@ -236,6 +240,7 @@ static request_t *make_request(const char *cmd, cJSON *args, purpose_t purpose,
   r->host = host;
   r->conn = conn_id;
   r->volume_generation = volume_generation;
+  r->requested_mdb = __atomic_load_n(&airplay_mdb, __ATOMIC_RELAXED);
   return r;
 }
 static cJSON *one_string(const char *key, const char *value) {
@@ -271,6 +276,8 @@ static void update_peer_name(void) {
   name_follow_peer_update(active, peer, name);
 }
 static bool output_healthy(uint64_t at) {
+  if (!__atomic_load_n(&output_enabled, __ATOMIC_ACQUIRE))
+    return false;
   uint32_t progress = __atomic_load_n(&output_progress_ms, __ATOMIC_ACQUIRE);
   return progress && (uint32_t)((uint32_t)at - progress) < 500 &&
          __atomic_load_n(&output_rate, __ATOMIC_RELAXED) ==
@@ -676,10 +683,7 @@ static void finish_request(request_t *r, bool ok, const cJSON *result,
       /* A newer AirPlay change remains dirty; speaker buttons do not. */
       if (volume_sync && !sync_fault && gain_zero &&
           r->volume_generation == volume_generation &&
-          num(r->args, "volume") ==
-              (uint32_t)bt_output_policy_airplay_to_avrcp(
-                  (float)__atomic_load_n(&airplay_mdb, __ATOMIC_RELAXED) /
-                  1000.0f)) {
+          r->requested_mdb == __atomic_load_n(&airplay_mdb, __ATOMIC_RELAXED)) {
         volume_dirty = false;
         muted_handover = false;
         quiet_at = 0;
@@ -932,8 +936,15 @@ static void process_message(const cJSON *root) {
       strlcpy(inhibit, code[0] ? code : "AUTH_FAILED", sizeof(inhibit));
     }
   } else if (!strcmp(event, "bt.volume.changed")) {
-    if (num(data, "conn_id") == conn_id)
+    if (num(data, "conn_id") == conn_id) {
+      /* SET replies and unchanged polls are not new user volume requests. */
+      if (!strcmp(str(data, "reason"), "notification") && !volume_busy &&
+          cJSON_IsNumber(field(volume_cache.data, "reported_volume")) &&
+          num(data, "reported_volume") !=
+              num(volume_cache.data, "reported_volume"))
+        night_mode_user_volume_changed();
       cache_set(&volume_cache, data);
+    }
   } else if (!strcmp(event, "bt.scan.finished")) {
     lists[0].cache.wanted = true;
     caches[0].wanted = true;
@@ -1217,6 +1228,13 @@ static bool handle_volume(uint64_t at) {
     volume_changed_at = at;
     volume_dirty = true;
   }
+  uint8_t night_cap = night_mode_limit_steps(127, 127);
+  unsigned reported = num(volume_cache.data, "reported_volume");
+  bool over_limit =
+      cJSON_IsNumber(field(volume_cache.data, "reported_volume")) &&
+      reported > night_cap && reported <= 127;
+  if (over_limit && !volume_busy)
+    volume_dirty = true;
   bool supported =
       online && ready && volume_sync && connected() && has_volume &&
       !sync_fault &&
@@ -1278,11 +1296,16 @@ static bool handle_volume(uint64_t at) {
     return false;
   }
   volume_busy = true;
-  return send_request(make_request(
-      "bt.volume.set",
-      one_number("volume",
-                 bt_output_policy_airplay_to_avrcp((float)mdb / 1000.0f)),
-      VOLUME, 0, 0));
+  uint8_t target = night_mode_limit_steps(
+      bt_output_policy_airplay_to_avrcp((float)mdb / 1000.0f), 127);
+  /* Walk an already playing speaker down at most eight AVRCP steps per
+   * acknowledged request. Initial handovers are muted and can apply directly.
+   */
+  if (over_limit && !muted_handover && reported > (unsigned)target + 8)
+    target = reported - 8;
+  volume_changed_at = at;
+  return send_request(make_request("bt.volume.set",
+                                   one_number("volume", target), VOLUME, 0, 0));
 }
 
 static bool poll_section(int index) {
@@ -1445,7 +1468,13 @@ static void coordinator(void *unused) {
           dispatched = true;
         }
         if (!dispatched && ready) {
-          if (caches[0].wanted || !caches[0].data || at - last_status >= 1000) {
+          if (!__atomic_load_n(&output_enabled, __ATOMIC_ACQUIRE) &&
+              stream_active() && !request_exists("stream.stop") &&
+              !request_exists("stream.start")) {
+            dispatched =
+                send_request(make_request("stream.stop", NULL, NORMAL, 0, 0));
+          } else if (caches[0].wanted || !caches[0].data ||
+                     at - last_status >= 1000) {
             last_status = at;
             dispatched = poll_section(0);
           } else if (active_config.wanted || !active_config.data) {
@@ -1490,7 +1519,8 @@ static void coordinator(void *unused) {
             } else if (connected() && !request_exists("stream.start") &&
                        !request_exists("stream.stop") &&
                        !request_exists("bt.disconnect")) {
-              bool play = manual_stream < 0 ? desired : manual_stream != 0;
+              bool play = __atomic_load_n(&output_enabled, __ATOMIC_ACQUIRE) &&
+                          (manual_stream < 0 ? desired : manual_stream != 0);
               if (!play && stream_active()) {
                 dispatched = send_request(
                     make_request("stream.stop", NULL, NORMAL, 0, stream_host));
@@ -1530,6 +1560,11 @@ static void coordinator(void *unused) {
         }
       }
     }
+    __atomic_store_n(&output_quiet,
+                     !online || !ready ||
+                         (!stream_active() && !request_exists("stream.start") &&
+                          !request_exists("stream.stop")),
+                     __ATOMIC_RELEASE);
     update_peer_name();
     xSemaphoreGive(cache_lock);
     vTaskDelay(pdMS_TO_TICKS(20));
@@ -1624,6 +1659,17 @@ esp_err_t bt_uart_init(void) {
 }
 bool bt_uart_enabled(void) {
   return initialized;
+}
+void bt_uart_set_output_enabled(bool enabled) {
+  bool previous =
+      __atomic_exchange_n(&output_enabled, enabled, __ATOMIC_ACQ_REL);
+  if (previous != enabled) {
+    __atomic_store_n(&output_progress_ms, 0, __ATOMIC_RELEASE);
+    __atomic_add_fetch(&play_epoch, 1, __ATOMIC_RELEASE);
+  }
+}
+bool bt_uart_output_quiet(void) {
+  return __atomic_load_n(&output_quiet, __ATOMIC_ACQUIRE);
 }
 void bt_uart_set_playing(bool playing) {
   uint64_t at = now_ms();
@@ -1976,6 +2022,12 @@ esp_err_t bt_uart_init(void) {
 }
 bool bt_uart_enabled(void) {
   return false;
+}
+void bt_uart_set_output_enabled(bool enabled) {
+  (void)enabled;
+}
+bool bt_uart_output_quiet(void) {
+  return true;
 }
 void bt_uart_set_playing(bool playing) {
   (void)playing;

@@ -40,6 +40,8 @@ class ProductBuildTests(unittest.TestCase):
         source = self.root / "data" / "www"
         source.mkdir(parents=True)
         (source / "anyplay.js").write_text("scan();", encoding="utf-8")
+        for asset in ("software-eq.html", "software-eq.js", "software-eq.css"):
+            (source / asset).write_text("Cube software EQ", encoding="utf-8")
         (source / "index.html").write_text("shared", encoding="utf-8")
         (self.root / "version.txt").write_text("1.2.3\n")
         for name, version in (("anyplay-cube", "0.1.0"), ("dspbox-pro", "0.7.8")):
@@ -49,14 +51,17 @@ class ProductBuildTests(unittest.TestCase):
         target = self.root / "build" / "product-data"
         product.stage_assets("anyplay-cube", target)
         self.assertTrue((target / "www" / "anyplay.js").exists())
+        self.assertTrue((target / "www" / "software-eq.js").exists())
         (target / "www" / "old.txt").write_text("stale")
         product.stage_assets("dspbox-pro", target)
         self.assertFalse((target / "www" / "anyplay.js").exists())
+        for asset in ("software-eq.html", "software-eq.js", "software-eq.css"):
+            self.assertFalse((target / "www" / asset).exists())
         self.assertFalse((target / "www" / "old.txt").exists())
         metadata = json.loads((target / "www" / "product-manifest.json").read_text())
         self.assertEqual(metadata["product_id"], "dspbox-pro")
         self.assertEqual(metadata["product_version"], "0.7.8")
-        self.assertEqual(metadata["webui_schema"], 2)
+        self.assertEqual(metadata["webui_schema"], 3)
         self.assertTrue((source / "anyplay.js").exists())
 
     def test_staging_rejects_unrecognized_nonempty_directory(self):

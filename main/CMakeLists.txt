@@ -72,8 +72,20 @@ endif()
 
 # Product backends are exclusive and share only the runtime hook interface.
 list(APPEND SRC_FILES "products/product_runtime.c")
+if(CONFIG_PRODUCT_ANYPLAY_CUBE OR CONFIG_PRODUCT_DSPBOX_PRO)
+    list(APPEND SRC_FILES
+        "services/device_time.c"
+        "services/night_mode.c"
+        "services/time_night_api.c")
+endif()
 if(CONFIG_PRODUCT_ANYPLAY_CUBE)
     list(APPEND SRC_FILES
+        "audio/software_eq.c"
+        "audio/software_eq_dsp.c"
+        "audio/software_eq_api.c"
+        "audio/usb_host_output.c"
+        "audio/output_route.c"
+        "audio/output_route_api.c"
         "products/anyplay_cube/bt_uart.c"
         "products/anyplay_cube/bt_output_policy.c"
         "products/anyplay_cube/name_follow.c"
@@ -89,6 +101,7 @@ if(CONFIG_BT_UART_ENABLED AND CONFIG_BT_SOC_UART_ENABLE)
 endif()
 
 set( INC_DIRS
+    "services"
     "products"
     "products/anyplay_cube"
     "products/dspbox_pro"
@@ -127,6 +140,9 @@ set( DEPS
 )
 
 # Bluetooth component only needed when A2DP is enabled
+if(CONFIG_PRODUCT_ANYPLAY_CUBE)
+    list(APPEND DEPS usb usb_host_uac)
+endif()
 #if(CONFIG_BT_A2DP_ENABLE)
     list(APPEND DEPS bt)
 #endif()

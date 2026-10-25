@@ -171,6 +171,15 @@
 <button class='btn btn-secondary' onclick='saveDual()' data-i18n='btn_apply'>Save</button><div id='dual-msg'></div></div><div id='eq-link' style='display:none;margin-top:18px'>
 <a href='/eq' class='btn btn-secondary' data-i18n='btn_eq_settings'>EQ Settings</a></div>
 </section>
+<section class='card' id='software-eq-card' hidden><h2 data-i18n='card_software_eq'>Equalizer</h2>
+<p class='hint' data-i18n='software_eq_help'>Adjust the sound for Bluetooth and USB output.</p>
+<a href='/eq' class='btn btn-primary' data-i18n='btn_eq_settings'>EQ settings</a></section>
+<section class='card setting-section' id='usb-output-card' hidden><h2 data-i18n='card_output'>Audio output</h2>
+<p class='output-state' id='output-active' role='status'>—</p><p id='output-device' class='hint' hidden></p>
+<label class='bt-toggle'><input type='checkbox' id='usb-auto' disabled><span data-i18n='usb_auto_label'>Switch to USB automatically</span></label>
+<p class='hint' data-i18n='usb_auto_help'>Use a compatible USB audio device when connected. Return to Bluetooth when unplugged.</p>
+<button class='btn btn-primary' id='usb-auto-save' onclick='saveOutputSettings()' disabled data-i18n='btn_save'>Save</button>
+<p id='output-error' class='msg info' role='status' hidden></p><div id='output-msg' role='status'></div></section>
 <section class='card setting-section' id='cube-volume-card' hidden><h2 data-i18n='card_volume_sync'>Volume sync</h2>
 <label class='bt-toggle'><input type='checkbox' id='bt-volume-sync' onchange='btMarkToggleDirty("volume_sync")'><span data-i18n='anyplay_11'>Sync AirPlay volume to the speaker (digital fallback if unsupported)</span></label><p class='hint' data-i18n='bt_volume_sync_help'>Follow AirPlay volume changes on the speaker.</p><div class='info-grid'><div class='info-item'><label><span data-i18n='anyplay_8'>Actual speaker volume</span></label><span id='bt-volume-actual'>-</span></div></div><button class='btn btn-primary' id='bt-volume-sync-save' onclick='btSaveToggle("volume_sync",document.getElementById("bt-volume-sync"))' data-i18n='bt_save_volume_sync'>Save volume sync</button><div id='bt-volume-sync-msg' role='status'></div>
 </section>
@@ -199,6 +208,17 @@
 </div>
 </div>
 <div id='panel-general' class='tab-panel' role='tabpanel' aria-labelledby='tab-general' tabindex='0'>
+<section class='card' id='time-card' hidden><h2 data-i18n='card_datetime'>Date and time</h2>
+<p class='device-clock' id='device-clock' role='timer' aria-live='off'>—</p><p id='time-status' class='hint' role='status'></p>
+<div class='setting-section' id='timezone-section'><div class='form-group'><label for='timezone-select' data-i18n='timezone_label'>Time zone</label><select id='timezone-select' disabled><option value='' data-i18n='timezone_unset'>Not set</option></select></div>
+<div class='actions'><button class='btn btn-primary' id='timezone-save' onclick='saveDeviceTimezone(false)' disabled data-i18n='timezone_save'>Save time zone</button><button class='btn btn-secondary' id='timezone-current' onclick='saveDeviceTimezone(true)' disabled data-i18n='timezone_current'>Use this device’s time zone</button></div><div id='timezone-msg' role='status'></div></div>
+<div class='actions time-sync-actions'><button class='btn btn-secondary' id='time-sync' onclick='syncDeviceTime()' disabled data-i18n='time_sync'>Sync now</button></div><div id='time-msg' role='status'></div></section>
+<section class='card setting-section' id='night-card' hidden><h2 data-i18n='card_night_mode'>Night mode</h2>
+<label class='bt-toggle'><input type='checkbox' id='night-enabled' disabled><span data-i18n='night_enable'>Use a nightly schedule</span></label>
+<div class='time-range'><div class='form-group'><label for='night-start' data-i18n='night_start'>Start</label><input type='time' id='night-start' value='22:00' required disabled></div><div class='form-group'><label for='night-end' data-i18n='night_end'>End</label><input type='time' id='night-end' value='07:00' required disabled></div></div>
+<div class='form-group'><label for='night-volume' data-i18n='night_volume'>Maximum volume</label><div class='slider-row'><input type='range' id='night-volume' min='0' max='100' value='60' disabled oninput='document.getElementById("night-volume-value").textContent=this.value+"%"'><span id='night-volume-value'>60%</span></div></div>
+<div class='form-group'><label for='night-led' data-i18n='night_led'>Maximum indicator brightness</label><div class='slider-row'><input type='range' id='night-led' min='0' max='100' value='20' disabled oninput='document.getElementById("night-led-value").textContent=this.value+"%"'><span id='night-led-value'>20%</span></div></div>
+<p id='night-status' class='hint' role='status'></p><button class='btn btn-primary' id='night-save' onclick='saveNightMode()' disabled data-i18n='btn_save'>Save</button><div id='night-msg' role='status'></div></section>
 <section class='card' id='device-name-card'><h2 data-i18n='card_settings'>Device name</h2>
 <div class='setting-section' id='manual-name-section'><div class='form-group'><label class='label' for='dev-name' data-i18n='lbl_device_name'>AirPlay name</label><input type='text' class='input' id='dev-name' data-i18n-placeholder='ph_device_name' placeholder='My Speaker'></div><button class='btn btn-primary' id='name-save' onclick='saveName()' data-i18n='btn_save_name'>Save name</button><div id='name-msg'></div></div>
 <div class='setting-section name-follow-setting' id='name-follow-group' hidden>
@@ -812,7 +832,7 @@ async function verifyProductAssets(){
     var response=await fetch('/product-manifest.json',{cache:'no-store'});
     if(!response.ok)throw new Error('missing assets');
     var assets=await response.json();
-    if(assets.product_id!==window.PRODUCT_ID||assets.webui_schema!==window.WEBUI_SCHEMA||assets.webui_schema!==2)throw new Error('asset mismatch');
+    if(assets.product_id!==window.PRODUCT_ID||assets.webui_schema!==window.WEBUI_SCHEMA||assets.webui_schema!==3)throw new Error('asset mismatch');
     var versionNotice=document.getElementById('assets-version-msg');
     versionNotice.hidden=assets.product_version===window.FIRMWARE_VERSION&&assets.upstream_version===window.UPSTREAM_VERSION;
     if(!versionNotice.hidden)versionNotice.textContent=t('msg_assets_version')+' '+assets.product_version+' / '+window.FIRMWARE_VERSION;
@@ -826,7 +846,7 @@ async function verifyProductAssets(){
 async function initProductFeatures(){
   if(typeof setLocalAccessEnabled==='function')setLocalAccessEnabled(false);
   if(!await verifyProductAssets())return;
-  setLocalAccessEnabled(window.WEBUI_SCHEMA===2);
+  setLocalAccessEnabled(window.WEBUI_SCHEMA===3);
   var c=window.PRODUCT_CAPABILITIES||{};
   document.getElementById('tab-bt').hidden=!c.bt_transmitter;
   document.getElementById('bt-card').hidden=!c.bt_transmitter;
@@ -837,6 +857,11 @@ async function initProductFeatures(){
   document.getElementById('screen-card').hidden=!c.display;
   document.getElementById('name-follow-group').hidden=!c.name_follow;
   if(c.name_follow)await loadNameFollow();
+  document.getElementById('software-eq-card').hidden=!c.software_eq;
+  if(c.datetime||c.night_mode||c.usb_host){
+    try{await loadProductModule('/device-features.js');await window.initDeviceFeatures(c);}
+    catch(e){var featureNotice=document.getElementById('assets-msg');featureNotice.textContent=t('msg_assets_mismatch');featureNotice.hidden=false;}
+  }
   if(c.bt_transmitter){
     try{await loadProductModule('/anyplay.js');window.initAnyPlayCube();}
     catch(e){var notice=document.getElementById('assets-msg');notice.textContent=t('msg_assets_mismatch');notice.hidden=false;}
@@ -846,7 +871,7 @@ async function initProductFeatures(){
   if(c.bp1048)await loadBtMediaDisplay();
   tabFromHash();
 }
-window.onLangChange=function(){tabFromHash();loadInfo();applyAmpLayout();if(typeof localAccess!=='undefined'&&localAccess&&typeof renderLocalAccess==='function')renderLocalAccess(localAccess,false);if(window.onAnyPlayCubeLangChange)window.onAnyPlayCubeLangChange();};
+window.onLangChange=function(){tabFromHash();loadInfo();applyAmpLayout();if(typeof localAccess!=='undefined'&&localAccess&&typeof renderLocalAccess==='function')renderLocalAccess(localAccess,false);if(window.onAnyPlayCubeLangChange)window.onAnyPlayCubeLangChange();if(window.onDeviceFeaturesLangChange)window.onDeviceFeaturesLangChange();};
 window.onload=async function(){
   document.querySelectorAll('.main-nav .tab').forEach(function(btn){
     btn.addEventListener('click',function(){requestTab(btn.getAttribute('data-tab'));});

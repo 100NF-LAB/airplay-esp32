@@ -6,6 +6,11 @@
 #include "led.h"
 #include "settings.h"
 #include "product_runtime.h"
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+#include "output_route.h"
+#include "usb_host_output.h"
+#include "software_eq.h"
+#endif
 #include "driver/i2s_std.h"
 #include "driver/gpio.h"
 #include "esp_attr.h"
@@ -47,8 +52,12 @@
 #define I2S_DMA_FRAME_NUM 256
 
 /* Max output frames after resampling one input frame */
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+#define MAX_RESAMPLE_FRAMES 512
+#else
 #define MAX_RESAMPLE_FRAMES \
   ((size_t)((FRAME_SAMPLES + 2) * ((double)OUTPUT_RATE / 44100) + 16))
+#endif
 
 #if CONFIG_FREERTOS_UNICORE
 #define PLAYBACK_CORE 0
@@ -60,6 +69,10 @@ static i2s_chan_handle_t tx_handle;
 static volatile bool flush_requested = false;
 static volatile bool playback_running = false;
 static TaskHandle_t playback_task_handle = NULL;
+static uint32_t playback_rate = OUTPUT_RATE;
+static int32_t volume_gain_q15 = -1;
+static bool resampler_ready = true;
+static int64_t resampler_retry_at;
 static volatile int source_rate = 44100;
 static volatile bool resample_reinit_needed = false;
 static volatile audio_channel_mode_t channel_mode = AUDIO_CHANNEL_STEREO;
@@ -97,6 +110,29 @@ static void output_cursor_reset(void) {
   __atomic_store_n(&output_sent_frames, 0, __ATOMIC_RELAXED);
   __atomic_store_n(&output_lost_frames, 0, __ATOMIC_RELAXED);
 }
+
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+/* IDF 5.5.5 disable resets the preload cursor, but does not clear DMA memory.
+ * Fill every descriptor with actual zero PCM before restarting its clock. */
+static esp_err_t reset_i2s_with_silence(void) {
+  static const int16_t zero_descriptor[I2S_DMA_FRAME_NUM * 2] = {0};
+  esp_err_t err = i2s_channel_disable(tx_handle);
+  if (err != ESP_OK)
+    return err;
+  output_cursor_reset();
+  for (unsigned i = 0; i < I2S_DMA_DESC_NUM; ++i) {
+    size_t loaded = 0;
+    err = i2s_channel_preload_data(tx_handle, zero_descriptor,
+                                   sizeof(zero_descriptor), &loaded);
+    if (err != ESP_OK || loaded != sizeof(zero_descriptor)) {
+      ESP_LOGE(TAG, "Cannot clear output DMA ring");
+      return err == ESP_OK ? ESP_FAIL : err;
+    }
+    __atomic_add_fetch(&output_submitted_frames, loaded / 4U, __ATOMIC_RELAXED);
+  }
+  return i2s_channel_enable(tx_handle);
+}
+#endif
 
 /* Frames queued in the DMA ring ahead of the next write.  Called from the
  * playback task only, which is also the sole writer of the submitted and
@@ -152,7 +188,7 @@ static void apply_volume(int16_t *buf, size_t n) {
   // both channels always carry the same gain; the /256 divisor gives a
   // ~3 ms time constant and a worst-case per-frame gain step of ~0.4%,
   // with a minimum step of 1 so the ramp always completes.
-  static int32_t cur_q15 = -1;
+  int32_t cur_q15 = volume_gain_q15;
   int32_t target = product_output_gain_q15(airplay_get_volume_q15());
   if (cur_q15 < 0) {
     cur_q15 = target; // first call: no audio has played yet, jump silently
@@ -163,7 +199,11 @@ static void apply_volume(int16_t *buf, size_t n) {
     }
     buf[i] = (int16_t)(((int32_t)buf[i] * cur_q15) >> 15);
   }
+  volume_gain_q15 = cur_q15;
   product_output_report_q15(cur_q15);
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+  output_route_report_gain(cur_q15);
+#endif
 #endif
 }
 
@@ -204,6 +244,9 @@ static void playback_task(void *arg) {
     free(pcm);
     free(silence);
     product_output_report_q15(0);
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+    output_route_set_playback_active(false);
+#endif
     playback_task_handle = NULL;
     free(resample_buf);
     vTaskDelete(NULL);
@@ -212,17 +255,69 @@ static void playback_task(void *arg) {
 
   size_t written;
   while (playback_running) {
-    if (resample_reinit_needed) {
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+    bool route_changed = output_route_update();
+    uint32_t selected_rate = output_route_sample_rate();
+    if (route_changed || selected_rate != playback_rate) {
+      playback_rate = selected_rate;
+      volume_gain_q15 = 0;
+      output_route_report_gain(0);
+      resample_reinit_needed = true;
+      if (reset_i2s_with_silence() != ESP_OK) {
+        playback_running = false;
+        break;
+      }
+      software_eq_set_sample_rate(playback_rate);
+      software_eq_reset();
+    }
+#endif
+    if (resample_reinit_needed ||
+        (!resampler_ready && esp_timer_get_time() >= resampler_retry_at)) {
       resample_reinit_needed = false;
-      audio_resample_init((uint32_t)source_rate, OUTPUT_RATE, 2);
+      resampler_ready =
+          audio_resample_init((uint32_t)source_rate, playback_rate, 2);
+      if (!resampler_ready) {
+        resampler_retry_at = esp_timer_get_time() + 2000000;
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+        usb_host_output_abort();
+#endif
+        ESP_LOGE(TAG, "Output resampler unavailable");
+        vTaskDelay(pdMS_TO_TICKS(10));
+        continue;
+      }
+    }
+    if (!resampler_ready) {
+      vTaskDelay(pdMS_TO_TICKS(10));
+      continue;
     }
     if (flush_requested) {
       flush_requested = false;
       audio_resample_reset();
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+      software_eq_reset();
+      if (output_route_is_usb())
+        usb_host_output_flush();
+#endif
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+      if (reset_i2s_with_silence() != ESP_OK) {
+        playback_running = false;
+        break;
+      }
+#else
       i2s_channel_disable(tx_handle);
       output_cursor_reset();
       i2s_channel_enable(tx_handle);
+#endif
     }
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+    if (!software_eq_sample_rate_ready(playback_rate)) {
+      software_eq_set_sample_rate(playback_rate);
+      /* No PCM crosses a route/sample-rate boundary until the worker has
+       * published matching coefficients. USB/I2S queues drain to silence. */
+      vTaskDelay(pdMS_TO_TICKS(2));
+      continue;
+    }
+#endif
     size_t samples = audio_receiver_read(pcm, FRAME_SAMPLES + 1);
     if (samples > 0) {
       int16_t *play_buf = pcm;
@@ -232,9 +327,28 @@ static void playback_task(void *arg) {
                                               MAX_RESAMPLE_FRAMES);
         play_buf = resample_buf;
       }
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+      software_eq_process(play_buf, play_samples);
+#endif
       apply_volume(play_buf, play_samples * 2);
       apply_channel_mode(play_buf, play_samples);
       led_audio_feed(play_buf, play_samples);
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+      if (output_route_is_usb()) {
+        if (usb_host_output_write(play_buf, play_samples * 4, 20) != ESP_OK) {
+          /* A detached/failed device returns immediately. Preserve real-time
+           * consumption while fade/stop/drain hands output back to Bluetooth.
+           */
+          uint32_t wait_ms =
+              (uint32_t)((play_samples * 1000U + playback_rate - 1) /
+                         playback_rate);
+          TickType_t wait_ticks = pdMS_TO_TICKS(wait_ms);
+          vTaskDelay(wait_ticks ? wait_ticks : 1);
+        }
+        taskYIELD();
+        continue;
+      }
+#endif
       if (i2s_channel_write(tx_handle, play_buf,
                             play_samples * 2 * sizeof(int16_t), &written,
                             portMAX_DELAY) == ESP_OK) {
@@ -253,6 +367,13 @@ static void playback_task(void *arg) {
       // AirPlay is paused must be able to reach HOLD's zero-gain barrier.
       apply_volume(silence, FRAME_SAMPLES * 2);
       led_audio_feed(silence, FRAME_SAMPLES);
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+      if (output_route_is_usb()) {
+        usb_host_output_write(silence, (size_t)FRAME_SAMPLES * 4, 20);
+        vTaskDelay(1);
+        continue;
+      }
+#endif
       if (i2s_channel_write(tx_handle, silence,
                             (size_t)FRAME_SAMPLES * 2 * sizeof(int16_t),
                             &written, portMAX_DELAY) == ESP_OK) {
@@ -268,6 +389,10 @@ static void playback_task(void *arg) {
   free(pcm);
   free(silence);
   free(resample_buf);
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+  software_eq_reset();
+  output_route_set_playback_active(false);
+#endif
   // No writer remains; auto_clear drains the old DMA data to silence. The
   // coordinator still observes its drain guard before changing modes.
   product_output_report_q15(0);
@@ -358,6 +483,9 @@ esp_err_t audio_output_init(void) {
   dac_on_i2s_started();
 
   audio_resample_init(44100, OUTPUT_RATE, 2);
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+  software_eq_set_sample_rate(OUTPUT_RATE);
+#endif
 
   return ESP_OK;
 }
@@ -366,14 +494,36 @@ void audio_output_start(void) {
   if (playback_task_handle != NULL) {
     return; // already running
   }
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+  output_route_set_playback_active(true);
+  playback_rate = output_route_sample_rate();
+  resample_reinit_needed = true;
+  software_eq_set_sample_rate(playback_rate);
+  software_eq_reset();
+  volume_gain_q15 = 0;
+  output_route_report_gain(0);
+#endif
   playback_running = true;
   // The DMA has been free-running (A2DP, or plain silence) since the last
   // AirPlay session, so the cursor carries an arbitrary submitted/sent skew.
   // Start the new session from a clean slate.
   output_cursor_reset();
-  xTaskCreatePinnedToCore(playback_task, "audio_play", 4096, NULL,
-                          AUDIO_PLAYBACK_TASK_PRIORITY, &playback_task_handle,
-                          PLAYBACK_CORE);
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+  if (reset_i2s_with_silence() != ESP_OK) {
+    playback_running = false;
+    output_route_set_playback_active(false);
+    return;
+  }
+#endif
+  BaseType_t created = xTaskCreatePinnedToCore(
+      playback_task, "audio_play", 4096, NULL, AUDIO_PLAYBACK_TASK_PRIORITY,
+      &playback_task_handle, PLAYBACK_CORE);
+  if (created != pdPASS) {
+    playback_running = false;
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+    output_route_set_playback_active(false);
+#endif
+  }
 }
 
 void audio_output_stop(void) {
@@ -423,6 +573,12 @@ void audio_output_set_source_rate(int rate) {
 }
 
 uint32_t audio_output_get_hardware_latency_us(void) {
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+  /* UAC's TX_DONE is a low-water notification, not a hardware cursor. The
+   * bounded 30 ms software queue plus isochronous transfers is a model only. */
+  if (output_route_is_usb())
+    return 33000;
+#endif
   // Delay between i2s_channel_write() accepting a sample and that sample
   // leaving the DAC.  This is the DMA ring occupancy AHEAD of the newly
   // written data, which is NOT the full ring: i2s_channel_write() blocks
@@ -444,6 +600,10 @@ uint32_t audio_output_get_hardware_latency_us(void) {
 }
 
 bool audio_output_get_pipeline_us(int64_t *now_us, uint32_t *pipeline_us) {
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+  if (output_route_is_usb())
+    return false;
+#endif
   // Sample the queue depth first, then the clock: any DMA completion that
   // lands between the two makes the reported depth slightly stale in the
   // conservative direction (we believe the pipeline is fuller, i.e. that the
