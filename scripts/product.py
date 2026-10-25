@@ -139,6 +139,7 @@ def build(product, fresh=False):
     after = source_snapshot()
     if before != after:
         raise ValueError("Sources or dependency lock changed during build; review changes and rebuild")
+    segments = flash_segments(product)
     write_json(directory / "product-build.json", {
         "product_id": product, "product_version": product_version(product),
         "upstream_version": (ROOT / "version.txt").read_text().strip(),
@@ -146,6 +147,10 @@ def build(product, fresh=False):
         "fresh_defaults": fresh,
         "sdkconfig_sha256": sha256(directory / "sdkconfig"),
         "dependencies_lock_sha256": sha256(ROOT / "dependencies.lock"),
+        "flasher_args_sha256": sha256(directory / "flasher_args.json"),
+        "flash_artifacts": [{"address": hex(address), "file": path.relative_to(directory).as_posix(),
+                             "bytes": path.stat().st_size, "sha256": sha256(path)}
+                            for address, path in segments],
         "built_at_utc": datetime.now(timezone.utc).isoformat(),
     })
 
@@ -165,6 +170,8 @@ def validate_flash_segments(segments):
     protected = [(0x9000, 0x19000), (0x1C000, 0x1D000)]
     previous_end = 0
     for offset, path in sorted(segments):
+        if not Path(path).stat().st_size:
+            raise ValueError(f"Empty flash artifact: {path}")
         end = offset + Path(path).stat().st_size
         if offset < previous_end or end > 16 * 1024 * 1024:
             raise ValueError(f"Overlapping or out-of-flash segment at {offset:#x}")
@@ -223,16 +230,9 @@ def copy_transmitter(manifest_path, destination):
     return {"manifest_sha256": sha256(manifest_path), "version": manifest["version"], "source": source}
 
 
-def package(product, transmitter_manifest=None):
-    idf_tool()
+def flash_segments(product):
+    """Validate the model, partition map and every segment before any flash."""
     directory = build_dir(product)
-    metadata = json.loads((directory / "product-build.json").read_text(encoding="utf-8"))
-    if not metadata.get("fresh_defaults"):
-        raise ValueError("Release packages require build --fresh to regenerate sdkconfig from reviewed defaults")
-    if metadata["product_id"] != product or metadata["product_version"] != product_version(product):
-        raise ValueError("Build identity/version changed; rebuild before packaging")
-    if metadata["source"] != source_snapshot() or metadata["sdkconfig_sha256"] != sha256(directory / "sdkconfig"):
-        raise ValueError("Sources or sdkconfig changed since the completed build; rebuild before packaging")
     flash = json.loads((directory / "flasher_args.json").read_text(encoding="utf-8"))
     if flash.get("flash_settings") != {"flash_mode": "dio", "flash_size": "16MB", "flash_freq": "80m"}:
         raise ValueError("Unexpected product flash settings")
@@ -252,6 +252,44 @@ def package(product, transmitter_manifest=None):
     validate_partition_table(by_offset[0x8000])
     if app_identity(by_offset[0x20000]) != (product, product_version(product)):
         raise ValueError("Application descriptor does not match package product/version")
+    return sorted(segments)
+
+
+def verified_flash_build(product):
+    """Require a successful current build and immutable paired flash artifacts."""
+    directory = build_dir(product)
+    metadata = json.loads((directory / "product-build.json").read_text(encoding="utf-8"))
+    if (metadata["product_id"] != product or metadata["product_version"] != product_version(product)
+            or metadata["idf_version"] != IDF_VERSION):
+        raise ValueError("Build identity/toolchain changed; rebuild before flashing")
+    if (metadata["source"] != source_snapshot()
+            or metadata["sdkconfig_sha256"] != sha256(directory / "sdkconfig")
+            or metadata["dependencies_lock_sha256"] != sha256(ROOT / "dependencies.lock")):
+        raise ValueError("Sources or configuration changed; rebuild before flashing")
+    if (not metadata.get("flash_artifacts")
+            or metadata.get("flasher_args_sha256") != sha256(directory / "flasher_args.json")):
+        raise ValueError("Build lacks matching flash hashes; rebuild with the current script")
+    segments = flash_segments(product)
+    artifacts = [{"address": hex(address), "file": path.relative_to(directory).as_posix(),
+                  "bytes": path.stat().st_size, "sha256": sha256(path)} for address, path in segments]
+    if metadata["flash_artifacts"] != artifacts:
+        raise ValueError("Firmware artifacts changed since build; rebuild before flashing")
+    return metadata, segments
+
+
+def package(product, transmitter_manifest=None):
+    idf_tool()
+    directory = build_dir(product)
+    metadata = json.loads((directory / "product-build.json").read_text(encoding="utf-8"))
+    if not metadata.get("fresh_defaults"):
+        raise ValueError("Release packages require build --fresh to regenerate sdkconfig from reviewed defaults")
+    if metadata["product_id"] != product or metadata["product_version"] != product_version(product):
+        raise ValueError("Build identity/version changed; rebuild before packaging")
+    if metadata["source"] != source_snapshot() or metadata["sdkconfig_sha256"] != sha256(directory / "sdkconfig"):
+        raise ValueError("Sources or sdkconfig changed since the completed build; rebuild before packaging")
+    segments = flash_segments(product)
+    by_offset = dict(segments)
+    flash = json.loads((directory / "flasher_args.json").read_text(encoding="utf-8"))
     if transmitter_manifest and product != "anyplay-cube":
         raise ValueError("External transmitter bundles apply only to ANYPLAY Cube")
     output = ROOT / "dist" / f"{product}-{product_version(product)}"
