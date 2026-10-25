@@ -5,7 +5,10 @@
 
 ## 仓库与共同主线
 
-- 正式工作目录：`E:\100NF\Code\airplay-esp32`。不要因终端仍位于旧目录而修改旧 fork。
+- 所有当前工程统一位于 `E:\100NF\Code`，执行任务前确认工作目录与 Git 仓库根目录。
+- 主控固件工程（本仓库）：`E:\100NF\Code\airplay-esp32`。
+- 独立 ESP32 发送端工程：`E:\100NF\Code\esp32-a2dp-source`。
+- 产品文档工程：`E:\100NF\Code\100nf-docs`。
 - `origin`：`https://github.com/100NF-LAB/airplay-esp32`。
 - `upstream`：`https://github.com/rbouteiller/airplay-esp32`。
 - `main` 维护自己的产品共同主线，不要求与上游保持完全相同；上游由 `upstream/main` 跟踪。
@@ -13,6 +16,20 @@
 - 同步上游：`git fetch upstream --tags` → 从自己的 `main` 建立 `sync/upstream-日期`
   临时分支 → merge 选定上游版本 → 双产品及相关通用板回归 → 合回 `main`。
 - 推送、产品标签、Release 和实机刷写按用户当次授权执行；本地构建不自动触发这些操作。
+
+## 产品文档分层
+
+- `docs/products/README.md` 是产品目录唯一的面向用户的简要文档，集中介绍两款产品的功能、
+  WebUI 使用、本地访问、引脚定义和基本升级注意事项；保持简洁，不堆放实现细节。
+- 共用架构、接口/NVS 契约、构建发布、测试验收、维护约定和 DSPBOX 技术资料放在
+  `docs/products/.agent/`；ANYPLAY 专属架构、蓝牙协议与验证资料放在
+  `docs/products/anyplay/.agent/`。Agent 从 `docs/products/.agent/README.md` 查找详细资料。
+  `.agent` 是隐藏目录，检索时使用 `rg --hidden`，不要因默认搜索未列出而忽略其中的约定。
+- 新增或更新文档时先区分读者：用户文档说明能做什么、如何使用及必要的接线信息；
+  Agent 文档记录设计原因、源码位置、接口语义、边界条件和验证方法。
+  产品目录外层不再新增设计方案、维护手册或重复的功能说明。
+- 整理文档时保留技术细节和历史记录，修正迁移后的相对链接及仓库内引用；
+  不为文档移动修改代码、固件包或已有验证产物。
 
 ## 产品身份
 
@@ -49,12 +66,50 @@
 ## WebUI、设置与 OTA
 
 - 共用 `data/www/` 的标签页、主题及中英双语界面，按产品能力加载专属模块和注册路由。
+- WebUI schema 3 使用桌面侧栏、手机/平板底栏及浅色/深色/跟随系统主题；
+  `/ui.js`、`theme.css` 与各页面一起打包，主题偏好保存在浏览器，不新增主题 NVS 设置。
+- 已确认的[界面与文案规范](docs/products/.agent/webui-standard.md)：桌面型号/版本位于侧栏图标下，
+  外观/语言位于侧栏下部，移动端位于顶栏。音频独立成页，本地访问归通用，仅保留主机名
+  编辑、保存和恢复默认。Cube 无屏；软件 EQ 在 Cube 的音频页显示，USB Host 入口仅在编译启用时显示，
+  DSPBOX 隐藏空蓝牙页，屏幕设置归通用。
+  下拉菜单展开状态也必须主题化，保留键盘操作；普通界面不展示内部枚举或调试播放操作。
+- 访问主机名独立于 AirPlay 名称。正式产品默认 `<产品 ID>-<STA MAC 后四位>.local`，
+  MAC 固定使用 Wi-Fi STA 地址、小写且保留前导零；不使用活动接口 MAC 或用户设备名。
+  自定义覆盖存于 `airplay/hostname`，1–31 个 ASCII 字母/数字/连字符、首尾字母或数字。
+  保存后用户主动重启生效；恢复默认仅删除该覆盖键。修改前提示标签二维码将无法进入。
+- `/api/system/info.info.network_access` 和 `/api/device/hostname` 提供主机名状态与修改；
+  基础 mDNS/HTTP 服务独立于 AirPlay 音频初始化。`.local` 仍依赖客户端及网络支持 mDNS，
+  同名冲突须显示实际生效名称，不能把保存成功等同于默认标签入口可用。
 - 保留现有 HTTP 路径和响应语义，包括 `/anyplay.js`、Cube 异步蓝牙操作及音频同步接口。
   UART HTTP 处理只读缓存或排队操作，不等待外设完成。
 - `/api/system/info`、`/brand.js` 和生成的 `product-manifest.json` 必须与产品身份一致。
   产品 ID 或 `webui_schema` 不匹配时拒绝启用专属控件；兼容资源的版本差异仅提示。
 - 保留现有 NVS 命名空间、键名、类型及已保存的 Wi-Fi、配对、设备名称和产品设置；
   已保存设备名优先于新默认名。DSPBOX 声道选项维持隐藏行为。
+- Cube 通用页提供“设备名称跟随蓝牙音箱名称”，默认关闭，使用新增 u8 键
+  `airplay/name_follow`。启用后只采用当前已连接音箱的有效名称，后台保存到原
+  `airplay/device_name` 并更新 AirPlay 服务名称；不改 `.local`、不重启、不重连音频。
+  关闭后保留最后同步的名称并恢复手动编辑。策略与名称分别保存，不假设 NVS 多键原子提交。
+- UART 1.2 的可选 `avrcp_metadata` 能力允许传递标题、歌手、专辑（各最多 96 UTF-8 字节）；
+  缺失字段保留，空字符串或 null 清空。旧发送端不接收这些扩展字段。无曲目信息时，发送端
+  AVRCP 返回默认标题/歌手 AirPlay 和当前播放段计时，未知总时长保持未知；真实信息优先。
+  相关修复需要同步更新独立发送端。查询成功和构建通过不等于真实音箱休眠唤醒验收。
+- 两产品的日期时间与夜间模式位于通用页。首次 WebUI 访问从浏览器获取 IANA 时区，
+  后续访问不覆盖；独立 SNTP 首次联网及每小时校时，不能调整 AirPlay 单调时钟。
+  夜间默认关闭、22:00–07:00、音量上限 60%、指示灯上限 20%，两项可为 0。
+  尚未可信校时时不执行；结束后解除上限但不自动升音量，指示灯恢复原设置。
+- Cube 软件 EQ 最多 15 段，标准/高级共用参数，高级只展开列表；原声初始仅启用
+  100 Hz/Q1/0 dB 峰值段。实时试听与持久保存分开，单浏览器 30 秒租约超时恢复。
+  EQ 在 S3 重采样后、音量前处理；浮点滤波状态归音频任务，原声保持透明旁路。
+- Cube USB Host 由 `CONFIG_ANYPLAY_CUBE_USB_HOST` 独立控制，因兼容性问题默认 `n`。
+  关闭时不编译 Host 适配器/输出路由、不初始化 Host 控制器和 PHY、不注册 USB 输出 API，
+  WebUI 隐藏入口并停止请求；蓝牙 I2S、软件 EQ、夜间限制继续工作。
+  关闭优先于已保存的 `airplay/usb_route`，不删除该设置；此开关不切断外部 VBUS 供电。
+  修改默认配置后用 `--fresh` 重建，避免旧生成配置仍启用 Host。
+  启用时使用固定 `usb_host_uac` 1.5.0，首版限直连 UAC1 同步/自适应
+  双声道 16-bit、44.1/48 kHz，不支持 UAC2/异步反馈/Hub。兼容设备接入自动切换，
+  拔出回蓝牙；蓝牙 I2S 固定 44.1 kHz。Host 占 GPIO19/20，使用外供电 OTG，
+  关闭 Cube USB Serial/JTAG 副控制台，保留 UART0。不能把上游 USB Device 当成 Host。
 - 产品 OTA 按应用描述中的 `project_name` 精确匹配型号。拒绝跨产品、其他 ANYPLAY 型号、
   旧 `anyplay` 和旧通用身份。PSRAM 缓冲和流式回退均须在 `esp_ota_begin` 前完成校验；
   流式接收必须先收齐必要头部，拒绝时不能开始擦写。
@@ -64,6 +119,14 @@
   不整片擦除。`factory.bin` 用于新机初始化，会覆盖原有 NVS；后续应用 OTA 不更新 SPIFFS。
 
 ## 构建与发布
+
+- 日常编译/刷机入口为 `python scripts/firmware.py`；无参数进入交互菜单，带参数可选
+  `--product`、`--action build|build-flash|flash`、`--port`、`--baud`、`--fresh`。
+  自动加载已安装的 IDF 5.5.5，可用 `--idf-path` / `--idf-tools-path` 覆盖；执行结束打印
+  可复用命令。`--dry-run` 不编译或连接设备，`--list-ports` 仅枚举串口。
+- 脚本刷机从产品成功构建记录中核验源码/配置/镜像哈希和产品身份，指定端口确认 S3 与
+  至少 16 MB Flash 后才写入应用及配套 SPIFFS 等分段文件，保留 NVS。旧构建没有
+  `flash_artifacts` 时需先重新编译；创建/测试工具不等于授权真实刷机。
 
 - 两款主控正式构建固定 **ESP-IDF 5.5.5**，Python 3.10+。独立 ESP32 发送端仍使用
   自己的 ESP-IDF 6.1；不要混用两套环境。
@@ -100,7 +163,7 @@ node --test tests/*.cjs
 
 - C 主机测试通过 `CC`/PATH 和 `IDF_PATH/components/json/cJSON` 找编译器与 cJSON；
   可用 `--cc`、`--cjson` 指定。本机可用的编译器为
-  `E:\Coding\esp32-a2dp-source\.cache\host-tools\tcc\tcc.exe`。
+  `E:\100NF\Code\esp32-a2dp-source\.cache\host-tools\tcc\tcc.exe`。
 - 公共逻辑、产品选择或构建框架变化须验证双产品构建与隔离；影响通用输出或显示时，
   同时验证相关 generic 后端，保留 I2S/S/PDIF/USB 和通用显示接口兼容。
 - WebUI 改动运行相关 Node 测试；需要布局检查时可用 `node tests/render_product_webui.js`，
@@ -116,10 +179,13 @@ node --test tests/*.cjs
 
 ## 来源与详细记录
 
-- 原工程 `E:\Coding\airplay-esp32-bt` 和 `E:\Coding\airplay-esp32` 保留用于追溯。
-  迁移来源是 AnyPlay `c79c481`、DSPBOX `61143fe` 加 0.7.8 七文件工作区差异；
+- 迁移来源是 AnyPlay `c79c481`、DSPBOX `61143fe` 加 0.7.8 七文件工作区差异；
   完整提交及哈希以 [sources.json](docs/migration/sources.json) 为准。
+  来源快照中的目录是迁移时的历史位置；当前工作路径以上述 `E:\100NF\Code` 工程目录为准，
+  不要求历史目录仍然存在。
 - 不因产品更名而改写原始迁移补丁、历史验证记录或原始资源；历史名称用于追溯。
-- [产品维护、升级与实机清单](docs/products/README.md)
+- [产品简要说明](docs/products/README.md)
+- [Agent 技术资料索引](docs/products/.agent/README.md)
+- [产品维护、升级与实机清单](docs/products/.agent/maintenance.md)
 - [首轮迁移软件验收](docs/migration/validation-2026-10-24.md)
 - [Cube 身份与 main 合入验证](docs/migration/validation-anyplay-cube-2026-10-24.md)

@@ -1,4 +1,8 @@
-> 本文是原 AnyPlay 工程的历史迁移参考。当前构建与升级步骤见[产品维护指南](../README.md)；文中的历史实机结果不代表迁移后的固件已通过实机验收。
+> 本文供 Agent 查阅双板设计与原 AnyPlay 工程迁移参考。当前构建与升级步骤见[产品维护指南](../../.agent/maintenance.md)；文中的历史实机结果不代表迁移后的固件已通过实机验收。
+
+当前产品约定：主控工程位于 `E:\100NF\Code\airplay-esp32`，发送端位于 `E:\100NF\Code\esp32-a2dp-source`。
+`BT_UART_ENABLED` 仅用于 Cube，通用板不自动启用；当前页面布局以[WebUI 规范](../../.agent/webui-standard.md)为准。
+下文保留迁移前的路径、调试操作与历史记录，不能据此扩大当前产品功能或实机验收范围。
 
 # ESP32-S3 外接蓝牙音频发送板
 
@@ -68,6 +72,7 @@ UART 使用115200、8N1、无流控，采用 A2DP-UART 的 COBS+CRC16 JSON封包
 | POST `/api/bt/settings` | 修改非空设置对象；提交返回202及operation_id |
 | POST `/api/bt/action` | 提交`action`和可选`args`对象，返回202及operation_id |
 | GET `/api/bt/operation?id=123` | S3操作状态queued/pending/done/failed及result/error；过期或未知返回404 |
+| GET/POST `/api/device/name-follow` | Cube 设备名称跟随策略；POST 接受 `{"enabled":true}` 或 `{"enabled":false}` |
 
 诊断section支持`summary`、`link`、`sbc`、`audio.input`、`audio.encoder`、`audio.packet`、`transport.queue`、`transport.timing`、`system`、`uart`。提交成功表示进入主控队列，不能将HTTP202理解为已经完成配对或发声；轮询operation至done/failed，并结合最新状态判断。
 
@@ -99,32 +104,41 @@ UART 使用115200、8N1、无流控，采用 A2DP-UART 的 COBS+CRC16 JSON封包
 
 ## 构建和升级
 
-S3固件与WebUI文件系统需同时更新；仅通过固件OTA不会更新SPIFFS中的页面。先构建两者：
+S3固件与WebUI文件系统需同时更新；仅通过固件OTA不会更新SPIFFS中的页面。
+当前共用仓库固定 ESP-IDF 5.5.5，统一入口同时构建两者：
 
 ```powershell
-$btPio = 'C:\Users\Patrick\.platformio\penv\Scripts\platformio.exe'
-& $btPio run -e esp32s3
-& $btPio run -e esp32s3 -t buildfs
+Set-Location E:\100NF\Code\airplay-esp32
+python scripts/firmware.py --product anyplay-cube --action build --fresh
 ```
 
-输出位于`.pio/build/esp32s3/firmware.bin`及`spiffs.bin`。确认S3实际串口、芯片和Flash配置后分别上传；将下列占位值替换成S3当前端口，不能将发送板COM3误当S3端口：
+输出位于 `build/products/anyplay-cube/`。确认实际 S3 端口后，可用同一入口写入配套分段文件
+并保留 NVS；将下列占位值替换成实际端口：
 
 ```powershell
-$btS3Port = 'COM实际端口'
-& $btPio run -e esp32s3 -t upload --upload-port $btS3Port
-& $btPio run -e esp32s3 -t uploadfs --upload-port $btS3Port
+python scripts/firmware.py --product anyplay-cube --action flash --port COM实际端口
 ```
 
 发送板在自身仓库使用ESP-IDF6.1构建：
 
 ```powershell
-Set-Location E:\Coding\esp32-a2dp-source
+Set-Location E:\100NF\Code\esp32-a2dp-source
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\idf.ps1 build
 ```
 
 发送板应用位于`build-uart/esp32_a2dp_source.bin`，默认COM3；下载前必须核对实际原始ESP32。其协议、下载地址和验证记录见发送板`docs/UART_PROTOCOL.md`、`docs/VALIDATION.md`及`build-uart/flash_args`。最新进度诊断版同时更新两端后，页面应显示UART1.2和发送板在线。
 
 1.2通过可选能力 `avrcp_playback_position` 向发送板传递AirPlay的实际位置/时长，用于应答音箱的AVRCP GetPlayStatus。展开诊断可比较源端进度、发送板缓存及年龄；未知值显示“未知”。暂停冻结进度，会话结束清除；不会把蓝牙时间写入AirPlay时序算法。新页面需要同步更新SPIFFS或上传 `data/www/index.html`；只有应用升级不会更新网页。旧1.1发送板仍可播放和同步音量，但不接收曲目进度。
+
+可选能力 `avrcp_metadata` 允许 `bt.track.set` 附带 `title`、`artist`、`album`，各最多
+96 个 UTF-8 字节；缺失字段保留，null 或空字符串清空。主控只向声明此能力的发送端附带
+这些字段。发送端正常应答 GetElementAttributes；标题和歌手缺失时回退为 `AirPlay`，
+无实际进度时使用当前播放段计时，未知总时长仍保持未知。此修复在独立发送端，需要一起升级。
+
+名称跟随默认关闭，设置位于通用页名称附近。开启后，主控只使用当前已连接音箱的有效名称，
+保存到原 `airplay/device_name` 并更新 AirPlay 服务名称；访问主机名不变。策略单独保存到
+新增 u8 键 `airplay/name_follow`。关闭后保留最后名称并允许手动编辑。新发送端在连接后
+主动查询音箱名称；旧发送端可使用主控中地址精确匹配的绑定/发现名称，没有名称时继续等待。
 
 该扩展尚须真实休眠验收，不能承诺唤醒JBL。JBL休眠时失去蓝牙连接可能直接关机，调试烧录前先暂停AirPlay、手动唤醒并保持音箱开机，再升级。正常发声确认后暂停、等实际休眠、只恢复AirPlay做对照，期间保留同一蓝牙连接。
 

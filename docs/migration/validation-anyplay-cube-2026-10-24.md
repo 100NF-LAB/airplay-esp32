@@ -51,7 +51,7 @@ Cube 使用独立的 `PRODUCT_ANYPLAY_CUBE` 配置选项，后端位于
 已使用旧 `anyplay` 身份固件的设备，首次进入 Cube 身份时，使用分段包同时烧录
 应用和 SPIFFS，保留 NVS。旧身份与 Cube 不能互相执行应用 OTA。
 后续使用同产品的 `anyplay-cube-ota.bin` 升级。
-具体操作见[产品维护指南](../products/README.md)。
+具体操作见[产品维护指南](../products/.agent/maintenance.md)。
 
 本次只完成本地合并和软件验证，尚未推送、创建发布标签、运行远端 CI 或刷写设备。
 实机验收项目继续按维护指南单独记录。

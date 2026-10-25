@@ -1,4 +1,7 @@
-> 本文是原 AnyPlay 工程的历史迁移参考。当前构建与升级步骤见[产品维护指南](../README.md)；文中的历史实机结果不代表迁移后的固件已通过实机验收。
+> 本文是原 AnyPlay 工程的历史迁移参考。当前构建与升级步骤见[产品维护指南](../../.agent/maintenance.md)；文中的历史实机结果不代表迁移后的固件已通过实机验收。
+
+本报告提到的 `build*.log`、`output/validation/` 和发送板 `artifacts/` 等证据来自迁移前源工程，
+未随本文全部归档到当前仓库。下文将这些引用标作原工程路径，保留历史事实，不视为当前构建的可用证据。
 
 # 双板蓝牙输出验证记录
 
@@ -8,12 +11,12 @@
 
 | 验证层级 | 结果 | 证据与范围 |
 | --- | --- | --- |
-| S3音量策略 | 通过 | `build-host-tests/test_bt_output_policy.exe`：音量映射、静音、交接、回退等实际策略代码；命令见[tests/README.md](../../tests/README.md) |
+| S3音量策略 | 通过 | `build-host-tests/test_bt_output_policy.exe`：音量映射、静音、交接、回退等实际策略代码；命令见tests/README.md（原工程：`tests/README.md`） |
 | S3协调器 | 通过 | `build-host-tests/test_bt_uart.exe`：真实COBS/CRC、重试原帧、两端重启、配对优先级与deadline、op.get恢复、共享分页、配置长操作、快速启停、输入重试及音量协调 |
 | WebUI逻辑 | 通过 | `node tests/test_bt_webui.cjs`：安全文本、协议字段、配对表单、设置、操作状态及轮询间隔；这是DOM模型测试，未替代实际浏览器完整交互验收 |
 | 发送板主机测试 | 通过 | C封包、真实UART分派/去重、配置管理6组场景、AVRCP超时隔离与迟到响应保护、Python参考封包及7项CLI测试；见发送板`tests/README.md`及`docs/VALIDATION.md` |
-| S3固件 | 通过 | [build-bt-uart.log](../../build-bt-uart.log)，ESP32-S3工程编译、链接和生成镜像 |
-| S3 SPIFFS | 通过 | [build-bt-spiffs.log](../../build-bt-spiffs.log)，包含新版`data/www/index.html` |
+| S3固件 | 通过 | build-bt-uart.log（原工程：`build-bt-uart.log`），ESP32-S3工程编译、链接和生成镜像 |
+| S3 SPIFFS | 通过 | build-bt-spiffs.log（原工程：`build-bt-spiffs.log`），包含新版`data/www/index.html` |
 | 发送板固件 | 通过 | `E:\Coding\esp32-a2dp-source\artifacts\build-uart-volume.log`，ESP-IDF6.1；无Wi-Fi/PSRAM启用宏，无Wi-Fi启动/HTTP服务符号 |
 | 打包脚本与分发包 | 通过 | `scripts/package-bluetooth.ps1 -HardwareFlashed`已生成`output/bluetooth-uart-1.1.zip`；11项文件长度/SHA256、ZIP完整性及两份操作文档互链校验通过。脚本使用UTF-8 BOM，Windows PowerShell语法解析通过；最终长度/SHA256由包内manifest记录 |
 
@@ -23,17 +26,17 @@
 
 | 设备 / 内容 | 结果 | 证据 |
 | --- | --- | --- |
-| ESP32-S3应用，COM12 | 烧录及写入Hash校验通过 | [build-bt-flash.log](../../build-bt-flash.log)，实际识别ESP32-S3 QFN56 rev0.2，应用写入`0x20000` |
-| ESP32-S3 SPIFFS，COM12 | 烧录及写入Hash校验通过 | [build-bt-flashfs.log](../../build-bt-flashfs.log)，1966080字节写入`0x620000`；固件OTA本身不会更新此页面 |
+| ESP32-S3应用，COM12 | 烧录及写入Hash校验通过 | build-bt-flash.log（原工程：`build-bt-flash.log`），实际识别ESP32-S3 QFN56 rev0.2，应用写入`0x20000` |
+| ESP32-S3 SPIFFS，COM12 | 烧录及写入Hash校验通过 | build-bt-flashfs.log（原工程：`build-bt-flashfs.log`），1966080字节写入`0x620000`；固件OTA本身不会更新此页面 |
 | 原始ESP32发送板，COM3 | 烧录及写入Hash校验通过 | `E:\Coding\esp32-a2dp-source\artifacts\flash-uart-volume.log`；识别ESP32-D0WD-V3 rev3.0、4MB Flash，900384字节应用写入`0x10000` |
-| S3启动 / 局域网 | 在线 | [esp32s3-boot.log](../../output/validation/esp32s3-boot.log)：连接STA、取得`192.168.31.77`并启动AirPlay |
-| 发送板启动 | 已取得启动日志 | [esp32-boot.log](../../output/validation/esp32-boot.log)；设备运行新UART固件，最终以hello和HTTP缓存中的协议版本共同确认 |
+| S3启动 / 局域网 | 在线 | esp32s3-boot.log（原工程：`output/validation/esp32s3-boot.log`）：连接STA、取得`192.168.31.77`并启动AirPlay |
+| 发送板启动 | 已取得启动日志 | esp32-boot.log（原工程：`output/validation/esp32-boot.log`）；设备运行新UART固件，最终以hello和HTTP缓存中的协议版本共同确认 |
 
 烧录记录只证明当时写入并校验对应镜像；后续重构建是否重新烧录须另行记录。分发包的`manifest.json.flashed`由打包时显式`-HardwareFlashed`声明，不能从文件存在推断硬件更新。
 
 ## 在线HTTP与UART观察
 
-测试地址为`http://192.168.31.77`。保留的[HTTP冒烟结果](../../output/validation/live-http-smoke.json)和[文档核对状态快照](../../output/validation/bt-status-documentation.json)属于实机接口证据；它们不证明有音乐播放。
+测试地址为`http://192.168.31.77`。保留的HTTP冒烟结果（原工程：`output/validation/live-http-smoke.json`）和文档核对状态快照（原工程：`output/validation/bt-status-documentation.json`）属于实机接口证据；它们不证明有音乐播放。
 
 | 项目 | 已观察结果 / 限制 |
 | --- | --- |
@@ -51,7 +54,7 @@
 
 ## JBL实际AirPlay输入短测
 
-用户开始AirPlay后，状态变为desired_playing=true、stream_state=running、input_state=recent，音箱维持同一conn_id1/stream_id1。设备反馈音量由先前59跟随AirPlay目标变为34，physical模式、pending=false、timed_out=false。证据为[jbl-short-playback.json](../../output/validation/jbl-short-playback.json)的start和end_refreshed；中间end的部分诊断缓存较旧，因此不使用它计算完整窗口增量。
+用户开始AirPlay后，状态变为desired_playing=true、stream_state=running、input_state=recent，音箱维持同一conn_id1/stream_id1。设备反馈音量由先前59跟随AirPlay目标变为34，physical模式、pending=false、timed_out=false。证据为jbl-short-playback.json（原工程：`output/validation/jbl-short-playback.json`）的start和end_refreshed；中间end的部分诊断缓存较旧，因此不使用它计算完整窗口增量。
 
 | 观察项 | 同一连接/媒体窗口结果 |
 | --- | --- |
@@ -66,13 +69,13 @@
 
 ## 最终S3更新与恢复核对
 
-最终小修固件重新在COM12写入并完成Hash校验，应用1486976字节，证据为更新后的[build-bt-flash.log](../../build-bt-flash.log)。随后WebUI将发送板缺失RSSI的−127哨兵显示为未知，已重新buildfs/uploadfs并通过Hash校验，SPIFFS为1966080字节，见[build-bt-flashfs.log](../../build-bt-flashfs.log)。最终固件/SPIFFS的SHA256以最后一次打包生成的manifest为准，不固定此前文件系统镜像的旧Hash。
+最终小修固件重新在COM12写入并完成Hash校验，应用1486976字节，证据为更新后的build-bt-flash.log（原工程：`build-bt-flash.log`）。随后WebUI将发送板缺失RSSI的−127哨兵显示为未知，已重新buildfs/uploadfs并通过Hash校验，SPIFFS为1966080字节，见build-bt-flashfs.log（原工程：`build-bt-flashfs.log`）。最终固件/SPIFFS的SHA256以最后一次打包生成的manifest为准，不固定此前文件系统镜像的旧Hash。
 
-S3重启后重新与仍运行的发送板握手并恢复AirPlay发送；[最终只读状态快照](../../output/validation/bt-status-final-documentation.json)显示同一JBL连接conn_id1、媒体stream_id5/running、input_state=recent、format_ok/output_healthy=true、last_error为空。S3新运行周期的UART frame_errors0、retries1、rx_dropped0，AVRCP绝对音量和通知能力可用、physical模式、无pending或超时。此前1089/103属于旧S3运行周期的累计值，不代表最终固件仍持续报错。
+S3重启后重新与仍运行的发送板握手并恢复AirPlay发送；最终只读状态快照（原工程：`output/validation/bt-status-final-documentation.json`）显示同一JBL连接conn_id1、媒体stream_id5/running、input_state=recent、format_ok/output_healthy=true、last_error为空。S3新运行周期的UART frame_errors0、retries1、rx_dropped0，AVRCP绝对音量和通知能力可用、physical模式、无pending或超时。此前1089/103属于旧S3运行周期的累计值，不代表最终固件仍持续报错。
 
 目前已确认固定接线下UART握手、真实I2S/发送短测和S3重启恢复，并收到用户对JBL播放及基础音量同步正常的确认。尚待的是长期可靠性、发送板独立重启/双端重启全部场景及完整音箱验收。
 
-更新后的[final-smoke.json](../../output/validation/final-smoke.json)确认最后一次SPIFFS更新后实际GET `/`的41036字节与`data/www/index.html`完全一致，unknown_rssi_rendering=true，UART frame_errors仍0、retries仍1，JBL继续running且online=true。此时`/api/audio/sync`读到−200ms，属于用户现场调整；验证没有写入或重置该设置。
+更新后的final-smoke.json（原工程：`output/validation/final-smoke.json`）确认最后一次SPIFFS更新后实际GET `/`的41036字节与`data/www/index.html`完全一致，unknown_rssi_rendering=true，UART frame_errors仍0、retries仍1，JBL继续running且online=true。此时`/api/audio/sync`读到−200ms，属于用户现场调整；验证没有写入或重置该设置。
 
 ## 固件文件与写入地址核对
 

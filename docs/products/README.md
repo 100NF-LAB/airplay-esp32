@@ -1,151 +1,84 @@
-# ANYPLAY Cube 与 DSPBOX Pro
+# ANYPLAY Cube 与 DSPBOX Pro 使用简要说明
 
-两款 ESP32-S3 主控共享 `main`，通过产品配置编译。`origin` 是
-`100NF-LAB/airplay-esp32`，`upstream` 是 `rbouteiller/airplay-esp32`。
-源工程提交和 DSPBOX 0.7.8 未提交改动的快照见
-[迁移来源](../migration/sources.json)。源工程目录继续保留。
-迁移首轮（更名前）的固件来源、校验值和软件验证范围见
-[2026-10-24 迁移验收记录](../migration/validation-2026-10-24.md)。
-当前产品身份与最新本地包见
-[ANYPLAY Cube 型号身份与 main 合入验证](../migration/validation-anyplay-cube-2026-10-24.md)。
-重新打包后的源码提交、名称和校验值以对应包内的 `manifest.json` 为准。
+两款产品均通过 Wi-Fi 接收 AirPlay 音频，并提供手机、平板和电脑可用的本地 WebUI。
 
-| 项目 | ANYPLAY Cube | DSPBOX Pro |
+## 功能一览
+
+| 功能 | ANYPLAY Cube | DSPBOX Pro |
 | --- | --- | --- |
-| 产品 ID / 应用项目名 | `anyplay-cube` | `dspbox-pro` |
-| 机器型号 / 显示名 | `ANYPLAY_Cube` / ANYPLAY Cube | `DSPBOX_Pro` / DSPBOX Pro |
-| 初始产品版本 | 0.1.0 | 0.7.8 |
-| 输出 | I2S，44.1 kHz | S/PDIF GPIO15，44.1 kHz |
-| 外接控制器 | 独立 ESP32 A2DP 发送端 | BP1048 |
-| 控制 UART TX / RX | GPIO17 / GPIO18 | GPIO17 / GPIO18 |
-| 显示 | 无 | SH1106 OLED，SDA40 / SCL41 |
+| 音频输出 | 通过独立 ESP32 发送板连接蓝牙音箱 | S/PDIF 输出至 BP1048 音频系统 |
+| 音量控制 | AirPlay 同步音箱音量；音箱不支持时使用软件音量 | BP1048 音量联动、切换音源时限音 |
+| 均衡器 | S3 软件 EQ，最多 15 段，支持预设、标准和高级模式 | 不提供软件 EQ |
+| 显示屏 | 无 | SH1106 OLED，支持中文曲目信息、音量及息屏设置 |
+| 通用设置 | 设备名称、指示灯、日期时间、夜间模式 | 同左，另含屏幕设置 |
 
-两款均为 DIO、80 MHz、16 MB Flash、Octal PSRAM。使用原分区表：
-OTA0 `0x20000/0x300000`、OTA1 `0x320000/0x300000`、SPIFFS
-`0x620000/0x1E0000`。DSPBOX RGB_SEL 为 GPIO47。ANYPLAY Cube I2S 接线详见
-[发送端协议与接线](anyplay/bluetooth-output.md)，BP1048 文档见
-[UART 协议](dspbox-pro/uart_protocol.md)。
+Cube 可让设备名称跟随已连接的蓝牙音箱名称，默认关闭。USB Host 目前因兼容性问题
+默认关闭，当前默认固件不显示 USB 输出设置。具体蓝牙编码和音量同步能力取决于音箱与发送板固件。
 
-ANYPLAY Cube 原名 AnyPlay。每个 ANYPLAY 型号使用独立产品 ID、应用项目名和
-发布标签前缀；Cube 统一使用 `anyplay-cube`，为后续型号保留独立的 OTA 身份。
-新设备默认名称为 `ANYPLAY Cube`，配网热点为 `ANYPLAY_Cube-Setup`；
-已保存在 NVS 中的设备名称继续保留。
+## 首次使用与 WebUI
 
-## 构建
+1. 首次开机或未配置网络时，连接设备热点：Cube 为 `ANYPLAY_Cube-Setup`，
+   DSPBOX 为 `DSPBOX_Pro-Setup`，默认无密码。
+2. 打开配网页面；若没有自动弹出，访问 `http://192.168.4.1/`，选择家中的 **2.4 GHz Wi-Fi** 并保存。
+3. 手机或电脑回到同一局域网，使用下面的 `.local` 地址打开 WebUI。
+4. Cube 先在“蓝牙”页扫描、选择并连接音箱。随后在 iPhone、iPad 或 Mac 的 AirPlay
+   输出列表中选择设备；DSPBOX 按接线完成后直接选择 AirPlay 设备。
 
-正式产品构建固定 **ESP-IDF v5.5.5**，Python 3.10 或更高版本。先按官方安装流程
-安装对应工具并导出环境，再在仓库根目录执行。首次克隆需初始化子模块：
+| 产品 | 默认本地地址 |
+| --- | --- |
+| ANYPLAY Cube | `http://anyplay-cube-xxxx.local/` |
+| DSPBOX Pro | `http://dspbox-pro-xxxx.local/` |
 
-```powershell
-git submodule update --init --recursive
-# 本机安装位置；其他机器使用其自己的 ESP-IDF 5.5.5 安装位置。
-$env:IDF_TOOLS_PATH = 'C:\Espressif'
-. C:\esp\v5.5.5\esp-idf\export.ps1
+`xxxx` 是主控 Wi-Fi MAC 地址最后四位小写十六进制，例如 `0ab0`，前导零须保留。
+`.local` 需要客户端和网络支持 mDNS；无法访问时，可从路由器的设备列表查到 IP 后访问。
 
-python scripts/product.py build anyplay-cube --fresh
-python scripts/product.py package anyplay-cube
-python scripts/product.py build dspbox-pro --fresh
-python scripts/product.py package dspbox-pro
-```
+| 页面 | 主要设置 |
+| --- | --- |
+| 网络 | Wi-Fi 扫描、连接与网络状态 |
+| 蓝牙（仅 Cube） | 音箱扫描、配对、连接、已配对设备和自动连接 |
+| 音频 | Cube 的 EQ、音量同步、播放时间偏移和编码；DSPBOX 的音源切换音量保护 |
+| 通用 | AirPlay 名称、本地主机名、指示灯、日期时间、夜间模式；DSPBOX 的屏幕设置 |
+| 系统 | 设备信息、固件更新、重启和日志 |
 
-Linux/macOS 在 ESP-IDF 目录运行 `. ./export.sh` 后，使用相同 Python 命令。
-产品构建目录为 `build/products/<产品 ID>`，生成的 sdkconfig 也在该目录。
-默认值依次来自公共配置、ESP32-S3 配置、`products/<产品 ID>/sdkconfig.defaults`。
-开发时可省略 `--fresh` 增量构建；正式打包要求本次构建从干净默认配置开始。
+支持中英双语和浅色、深色、跟随系统三种外观。电脑使用侧栏，手机和平板使用底部导航。
+参数调整后点击所在设置区的保存按钮；EQ 拖动可试听，点击保存才会保留配置。
 
-`products/<产品 ID>/version.txt` 是产品版本的唯一来源。根目录 `version.txt`
-保留上游版本；WebUI 分别显示产品版本与 AirPlay 上游版本。
-修改默认值后使用 `--fresh`，避免旧 sdkconfig 覆盖新默认值。
+日期时间在联网后自动校准，此后每小时同步；首次打开网页时采用手机或电脑的时区，
+也可在通用页手动修改。夜间模式默认关闭，默认时段 **22:00–07:00**，最大音量 **60%**、
+指示灯最大亮度 **20%**，两项均可调整至 0–100%。尚未校时时不执行夜间限制；
+夜间结束后恢复指示灯亮度，已降低的音量不会自动调高。夜间亮度限制不控制 OLED。
 
-构建记录包含真实源码指纹（包括尚未提交的源码）、Git 提交、组件锁文件及子模块。
-打包会拒绝构建后源码或配置发生变化的情况。发布前先提交代码，再干净构建、打包。
-若升级 ESP-IDF 或组件依赖导致锁文件更新，先审查并提交锁文件，再重新正式构建。
+AirPlay 名称与访问主机名互相独立。修改主机名前会提示：
+**“修改后将无法通过产品标签上的二维码扫码进入”**。新地址在重启后生效；
+选择“恢复默认”并重启后，可重新使用默认地址及对应标签二维码。
 
-## 固件包与升级
+## 引脚定义
 
-输出为 `dist/<产品 ID>-<版本>/`、同名 ZIP 和 ZIP SHA256。包内包括：
+下表为当前默认接线，编号均为 **ESP32-S3 GPIO**，不是开发板插针序号。
+两款主控均使用 16 MB Flash 和 Octal PSRAM。接线时使用板上 GND 共地；UART 为 3.3 V TTL、115200/8N1。
 
-- `<产品 ID>-ota.bin`：同产品后续应用 OTA；不会更新 SPIFFS。
-- `storage.bin`：匹配的 WebUI/文件系统镜像。
-- `images/` 与 `upgrade-flash-args.txt`：分段升级，保留 NVS，并初始化 OTA 启动选择。
-- `factory.bin`：新机工厂合并镜像，包含填充区，会覆盖原有 NVS。
-- `manifest.json`：源码、工具链、产品信息、配置、地址、大小及 SHA256。
-
-首次迁移旧设备使用分段升级包，同时写入应用和 SPIFFS。确认设备端口及芯片后，
-在解压包目录运行（将 `PORT` 替换为实际端口）：
-
-```powershell
-python -m esptool --chip esp32s3 --port PORT write_flash '@upgrade-flash-args.txt'
-```
-
-不要整片擦除。分段包跳过 NVS 区，保留 Wi-Fi、设备名称、音量和配对设置。
-已有自定义设备名优先于产品默认名称。
-
-迁移后应用 OTA 在擦写前校验固件产品身份；ANYPLAY Cube 与 DSPBOX Pro 不能互刷，
-旧 `airplay2-receiver` 通用镜像和迁移初期的 `anyplay` 身份镜像也会被拒绝。
-已使用旧 `anyplay` 身份固件的设备，首次改用 Cube 时通过分段烧录同时更新应用
-和 SPIFFS，保留 NVS；旧产品 OTA 身份与 Cube 不互相兼容。
-网页根据产品 ID 和 `webui_schema` 校验资源兼容性；单纯版本差异只在系统信息中提示，
-不阻止兼容的应用 OTA。页面协议或资源更新时同步升级 SPIFFS。
-
-## ANYPLAY Cube 发送端
-
-原始 ESP32 发送端保持独立工程，继续使用其自己的 ESP-IDF 6.1。
-主控包记录兼容协议 `A2DP-UART/1.2`，不自动打包外部工作目录中的固件。
-确需双板组合包时：
-
-```powershell
-python scripts/product.py package anyplay-cube --transmitter-manifest PATH_TO_MANIFEST
-```
-
-外部清单须提供 `protocol`、`version`、`source.commit`（完整 40 位提交）、
-`source.dirty=false`，以及 `artifacts` 数组中的相对 `file` 与 `sha256`。
-文件必须在清单目录内且哈希匹配。来源有未提交修改时，先在发送端工程完成版本固定；
-不能用旧 HEAD 表示当前工作区。
-
-## 开发、验证与同步上游
-
-```powershell
-python scripts/test_host.py
-python -m unittest discover -s tests -p 'test_*.py'
-node --test tests/*.cjs
-```
-
-C 主机测试需要本机 C 编译器及 cJSON。默认通过 `CC`/PATH 和
-`IDF_PATH/components/json/cJSON` 查找；可使用 `--cc`、`--cjson` 显式指定。
-测试覆盖 ANYPLAY Cube UART/音量、DSPBOX 模式切换限音、OTA 写入前校验及产品界面隔离。
-它们不替代实机音频、升级持久化与 OLED 验收。
-
-公共逻辑修改必须构建两个产品。UART 后端编译期互斥；ANYPLAY Cube 的音量交接与 DSPBOX
-满幅 S/PDIF/外设音量路径分别保留。通用上游板使用 generic 产品，继续由原 CI 验证。
-DSPBOX 增强显示单独编译，不替换上游通用 OLED 实现。
-
-每次同步先获取上游，在临时分支合并，再通过双产品及通用板检查：
-
-```powershell
-git fetch upstream --tags
-git switch main
-git switch -c sync/upstream-YYYYMMDD
-git merge upstream/main
-```
-
-解决冲突后运行测试、双产品干净构建及所需硬件回归，再将同步分支合入 `main`。
-产品版本按各自发布节奏更新，标签为 `anyplay-cube-vX.Y.Z` 和 `dspbox-pro-vX.Y.Z`；
-发布工作流要求标签版本与产品版本文件一致，且提交位于 `main` 历史中。
-上游 `v*` 标签继续用于上游流程，不能用作两款产品的发布标签。
-
-## 实机验收记录模板
-
-每次记录产品、固件提交/哈希、硬件版本、发送端版本（如有）及测试结果。
-本次迁移未自动执行刷写；以下项目需由实际设备测试后填写。
-
-| 项目 | ANYPLAY Cube | DSPBOX Pro |
+| 信号 | ANYPLAY Cube | DSPBOX Pro |
 | --- | --- | --- |
-| 从旧固件升级后 NVS/配对/设备名保留 | 待验收 | 待验收 |
-| 启动、配网、AirPlay 播放/暂停/重连 | 待验收 | 待验收 |
-| 音量、静音、重启持久化 | 待验收 | 待验收 |
-| 发送端重启、AVRCP 回退、持续播放 | 待验收 | 不适用 |
-| BP1048 模式切换限音、休眠唤醒 | 不适用 | 待验收 |
-| OLED 开机图、中文、音量与休眠 | 不适用 | 待验收 |
+| 音频时钟 BCLK | GPIO11 → 发送板 GPIO26 | — |
+| 左右声道时钟 WS | GPIO13 → 发送板 GPIO25 | — |
+| 音频数据 DOUT | GPIO12 → 发送板 GPIO34 | — |
+| 主时钟 MCLK | GPIO8；当前发送板不接 | — |
+| S/PDIF 数据输出 | — | GPIO15 → BP1048 音频输入电路 |
+| 控制 UART TX | GPIO17 → 发送板 RX GPIO16 | GPIO17 → BP1048 RX |
+| 控制 UART RX | GPIO18 ← 发送板 TX GPIO17 | GPIO18 ← BP1048 TX |
+| OLED I²C SDA / SCL | — | GPIO40 / GPIO41 |
+| RGB 控制权选择 | — | GPIO47（RGB_SEL） |
+| 原生 USB D− / D+ | GPIO19 / GPIO20；Host 默认关闭 | 不作为本产品音频输出 |
 
-历史测试来源见 [AnyPlay 迁移前验证记录](anyplay/bluetooth-validation.md)。
+Cube I2S 为 44.1 kHz、16 位双声道。GPIO14 在默认配置中输出低电平，不能代替板上 GND
+作为发送板的电源回路。两板分别供电时只共地，不连接两个 5 V 电源输出。
+DSPBOX 的 GPIO15 是芯片数字信号，需经过板上相应电路，不直接等同于同轴或光纤接口。
+
+## 固件更新
+
+选择与型号匹配的固件：Cube 使用 `anyplay-cube`，DSPBOX 使用 `dspbox-pro`，不能互刷。
+网页资源有更新时，需要同时更新应用和配套 SPIFFS；单独应用 OTA 不更新网页。
+已有设备使用配套分段升级包保留 Wi-Fi、设备名和配对设置；`factory.bin` 用于新机初始化，会覆盖已有设置。
+
+需要从源码编译或通过串口升级时，在仓库根目录运行 `python scripts/firmware.py`，
+按菜单选择型号、操作及实际端口。两款主控使用 ESP-IDF 5.5.5；Cube 的独立发送板需使用其自己的固件。

@@ -79,7 +79,7 @@ PSRAM 缓冲与低内存流式路径均接受同产品镜像，拒绝跨产品�
 实际配置均为 ESP32-S3、DIO、80 MHz、16 MB Flash、Octal PSRAM。
 OTA0 `0x20000`、OTA1 `0x320000`、SPIFFS `0x620000` 保持原布局。
 分段升级跳过 NVS 与 NVS 密钥区；工厂镜像的这些位置是填充区，写入会覆盖旧设置。
-首次迁移应按[维护指南](../products/README.md)使用应用和 SPIFFS 配套的分段包。
+首次迁移应按[维护指南](../products/.agent/maintenance.md)使用应用和 SPIFFS 配套的分段包。
 
 AnyPlay 包记录发送端协议 `A2DP-UART/1.2`；此次没有附带发送端固件。
 发送端继续在独立的 ESP-IDF 6.1 工程维护。
@@ -110,7 +110,7 @@ node --test tests/*.cjs
 
 - 实机：旧设备分段迁移后的 NVS/配对/名称保留、配网、AirPlay、重连、静音、
   AnyPlay 发送端重启/音量回退/持续播放、DSPBOX 模式限音/休眠唤醒/OLED。
-  详细项目沿用[实机验收表](../products/README.md#实机验收记录模板)，当前全部待验收。
+  详细项目沿用[实机验收表](../products/.agent/maintenance.md#实机验收记录模板)，当前全部待验收。
 - 远端：尚未推送集成分支、合入 `main`、创建产品标签或发布 Release；
   GitHub Actions（含 Linux clang-tidy 与完整上游板型矩阵）尚未在远端执行。
 - 当前完成的是本地软件迁移验收，没有刷写设备。
