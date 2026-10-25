@@ -12,6 +12,7 @@
 #ifdef CONFIG_BT_UART_ENABLED
 #include "uart_frame.h"
 #include "settings.h"
+#include "name_follow.h"
 #include "driver/uart.h"
 #include "driver/gpio.h"
 #include "esp_log.h"
@@ -126,13 +127,13 @@ static uint32_t stream_host;
 static uint32_t connect_host;
 static cache_t caches[SECTION_COUNT], active_config, volume_cache;
 static cache_t track_cache;
-static bool has_track;
+static bool has_track, has_metadata;
 static uint32_t track_sent_generation, track_sent_conn;
 static uint64_t track_attempt_at;
 static portMUX_TYPE track_lock = portMUX_INITIALIZER_UNLOCKED;
 static media_progress_t track = MEDIA_PROGRESS_INIT;
 static uint32_t track_generation = 1;
-static char track_title[64];
+static char track_title[97], track_artist[97], track_album[97];
 static list_t lists[2];
 static request_t *ack, *pending[PENDING_OPS];
 static host_op_t host_ops[HOST_OPS];
@@ -249,6 +250,25 @@ static cJSON *one_number(const char *key, uint32_t value) {
 }
 static bool connected(void) {
   return !strcmp(str(caches[0].data, "bt_state"), "connected");
+}
+
+static void update_peer_name(void) {
+  bool active = online && ready && connected();
+  const char *peer = active ? str(caches[0].data, "peer") : "";
+  const char *name = active ? str(caches[0].data, "peer_name") : "";
+  /* Older transmitters expose names only in exact-address matched lists. */
+  for (int i = 1; active && !name[0] && i >= 0; --i) {
+    const cJSON *item;
+    cJSON_ArrayForEach(item, field(lists[i].cache.data, "items")) {
+      if (!strcmp(peer, str(item, "address")) && str(item, "name")[0]) {
+        name = str(item, "name");
+        break;
+      }
+    }
+  }
+  /* The naming module copies these cached fields with a nonblocking lock.
+   * Its own task performs NVS/mDNS writes outside this UART coordinator. */
+  name_follow_peer_update(active, peer, name);
 }
 static bool output_healthy(uint64_t at) {
   uint32_t progress = __atomic_load_n(&output_progress_ms, __ATOMIC_ACQUIRE);
@@ -394,6 +414,7 @@ static void update_summary(const cJSON *data) {
     begin_handover();
     next_input = 0;
     caches[1].wanted = true;
+    lists[1].cache.wanted = true;
   } else if (!connected() && was_connected) {
     track_sent_conn = 0;
     cache_set(&track_cache, NULL);
@@ -461,7 +482,7 @@ static void reset_link(const char *new_boot) {
   cache_set(&active_config, NULL);
   cache_set(&volume_cache, NULL);
   cache_set(&track_cache, NULL);
-  has_track = false;
+  has_track = has_metadata = false;
   track_sent_conn = 0;
   track_attempt_at = 0;
   strlcpy(boot, new_boot, sizeof(boot));
@@ -767,13 +788,15 @@ static void hello_response(request_t *r, const cJSON *data, const char *token) {
   ready = cJSON_IsTrue(field(data, "ready"));
   strlcpy(protocol, str(data, "protocol"), sizeof(protocol));
   next_id = num(data, "next_id");
-  has_volume = has_track = false;
+  has_volume = has_track = has_metadata = false;
   const cJSON *f;
   cJSON_ArrayForEach(f, field(data, "features")) if (cJSON_IsString(f)) {
     if (!strcmp(f->valuestring, "avrcp_absolute_volume"))
       has_volume = true;
     if (!strcmp(f->valuestring, "avrcp_playback_position"))
       has_track = true;
+    if (!strcmp(f->valuestring, "avrcp_metadata"))
+      has_metadata = true;
   }
   track_sent_conn = 0;
   track_attempt_at = 0;
@@ -920,6 +943,11 @@ static void process_message(const cJSON *root) {
                                     : cJSON_CreateObject();
     replace(summary, "bt_state", cJSON_CreateString(str(data, "state")));
     replace(summary, "peer", cJSON_Duplicate(field(data, "peer"), true));
+    /* Do not carry a previous peer's friendly name into a new connection. */
+    replace(summary, "peer_name",
+            field(data, "peer_name")
+                ? cJSON_Duplicate(field(data, "peer_name"), true)
+                : cJSON_CreateNull());
     replace(summary, "conn_id", cJSON_CreateNumber(num(data, "conn_id")));
     update_summary(summary);
     cJSON_Delete(summary);
@@ -1283,14 +1311,27 @@ static bool send_track(uint64_t at) {
   if (!has_track || !connected() ||
       (track_attempt_at && at - track_attempt_at < 1000))
     return false;
-  uint32_t position, duration;
-  uint32_t generation = track_snapshot(at, &position, &duration);
+  uint32_t position, duration, generation;
+  char title[97], artist[97], album[97];
+  portENTER_CRITICAL(&track_lock);
+  position = media_progress_position(&track, at);
+  duration = track.duration_ms;
+  generation = track_generation;
+  memcpy(title, track_title, sizeof(title));
+  memcpy(artist, track_artist, sizeof(artist));
+  memcpy(album, track_album, sizeof(album));
+  portEXIT_CRITICAL(&track_lock);
   if (track_sent_conn == conn_id && generation == track_sent_generation &&
       !__atomic_load_n(&desired_playing, __ATOMIC_ACQUIRE))
     return false;
   cJSON *args = one_number("conn_id", conn_id);
   add_media_time(args, "position_ms", position);
   add_media_time(args, "duration_ms", duration);
+  if (has_metadata) {
+    cJSON_AddStringToObject(args, "title", title);
+    cJSON_AddStringToObject(args, "artist", artist);
+    cJSON_AddStringToObject(args, "album", album);
+  }
   request_t *r = make_request("bt.track.set", args, TRACK, 0, 0);
   if (!r)
     return false;
@@ -1489,6 +1530,7 @@ static void coordinator(void *unused) {
         }
       }
     }
+    update_peer_name();
     xSemaphoreGive(cache_lock);
     vTaskDelay(pdMS_TO_TICKS(20));
   }
@@ -1596,16 +1638,45 @@ void bt_uart_set_playing(bool playing) {
   if (previous != playing)
     __atomic_add_fetch(&play_epoch, 1, __ATOMIC_RELEASE);
 }
-void bt_uart_track_update(const char *title, bool has_progress,
+static void copy_track_text(char *out, const char *source, size_t size) {
+  size_t length = strlen(source), count = length < size - 1 ? length : size - 1;
+  while (count && count < length &&
+         (((const unsigned char *)source)[count] & 0xc0) == 0x80)
+    --count;
+  memcpy(out, source, count);
+  out[count] = 0;
+}
+
+void bt_uart_media_update(const char *title, const char *artist,
+                          const char *album, bool has_progress,
                           uint32_t position, uint32_t duration) {
   uint64_t at = now_ms();
+  char title_value[97], artist_value[97], album_value[97];
+  if (title)
+    copy_track_text(title_value, title, sizeof(title_value));
+  if (artist)
+    copy_track_text(artist_value, artist, sizeof(artist_value));
+  if (album)
+    copy_track_text(album_value, album, sizeof(album_value));
   portENTER_CRITICAL(&track_lock);
-  if (title && title[0] && strcmp(track_title, title)) {
+  if (title && strcmp(track_title, title_value)) {
     /* A first title may arrive after its progress in a separate DMAP request.
      * Only a change from a known title invalidates the previous track clock. */
-    if (track_title[0])
+    if (track_title[0] && !has_progress)
       media_progress_set(&track, MEDIA_TIME_UNKNOWN, MEDIA_TIME_UNKNOWN, at);
-    strlcpy(track_title, title, sizeof(track_title));
+    if (track_title[0]) {
+      track_artist[0] = 0;
+      track_album[0] = 0;
+    }
+    strcpy(track_title, title_value);
+    ++track_generation;
+  }
+  if (artist && strcmp(track_artist, artist_value)) {
+    strcpy(track_artist, artist_value);
+    ++track_generation;
+  }
+  if (album && strcmp(track_album, album_value)) {
+    strcpy(track_album, album_value);
     ++track_generation;
   }
   if (has_progress && duration != MEDIA_TIME_UNKNOWN &&
@@ -1617,10 +1688,15 @@ void bt_uart_track_update(const char *title, bool has_progress,
   }
   portEXIT_CRITICAL(&track_lock);
 }
+void bt_uart_track_update(const char *title, bool has_progress,
+                          uint32_t position, uint32_t duration) {
+  bt_uart_media_update(title && title[0] ? title : NULL, NULL, NULL,
+                       has_progress, position, duration);
+}
 void bt_uart_track_reset(void) {
   uint64_t at = now_ms();
   portENTER_CRITICAL(&track_lock);
-  track_title[0] = 0;
+  track_title[0] = track_artist[0] = track_album[0] = 0;
   media_progress_set(&track, MEDIA_TIME_UNKNOWN, MEDIA_TIME_UNKNOWN, at);
   ++track_generation;
   portEXIT_CRITICAL(&track_lock);
@@ -1907,6 +1983,16 @@ void bt_uart_set_playing(bool playing) {
 void bt_uart_track_update(const char *title, bool valid, uint32_t position,
                           uint32_t duration) {
   (void)title;
+  (void)valid;
+  (void)position;
+  (void)duration;
+}
+void bt_uart_media_update(const char *title, const char *artist,
+                          const char *album, bool valid, uint32_t position,
+                          uint32_t duration) {
+  (void)title;
+  (void)artist;
+  (void)album;
   (void)valid;
   (void)position;
   (void)duration;

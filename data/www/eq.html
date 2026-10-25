@@ -2,35 +2,37 @@
 <meta charset='UTF-8'>
 <meta name='viewport' content='width=device-width,initial-scale=1'>
 <title data-i18n='eq_title'>EQ - AirPlay Receiver</title>
+<script src='/ui.js'></script><script src='/brand.js'></script>
 <link rel='stylesheet' href='/theme.css'>
 <style>
 .wrap{max-width:720px}
 .eq-container{display:flex;gap:4px;justify-content:center;align-items:flex-end;height:280px;padding:10px 0}
 .eq-band{display:flex;flex-direction:column;align-items:center;flex:1;min-width:0}
-.eq-band .val{font-size:11px;color:var(--brand);font-weight:600;margin-bottom:4px;min-height:16px;text-align:center}
+.eq-band .val{font-size:13px;color:var(--text);font-weight:600;margin-bottom:4px;min-height:20px;text-align:center}
 .eq-band input[type=range]{-webkit-appearance:none;appearance:none;writing-mode:vertical-lr;direction:rtl;width:28px;height:200px;background:transparent;cursor:pointer;accent-color:var(--brand)}
 .eq-band input[type=range]::-webkit-slider-runnable-track{width:4px;background:var(--border);border-radius:2px}
 .eq-band input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:16px;height:16px;border-radius:50%;background:var(--brand);margin-left:-6px;cursor:pointer}
 .eq-band input[type=range]::-moz-range-track{width:4px;background:var(--border);border-radius:2px}
 .eq-band input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;background:var(--brand);border:none;cursor:pointer}
-.eq-band .freq{font-size:10px;color:var(--muted);margin-top:6px;text-align:center;white-space:nowrap}
+.eq-band .freq{font-size:13px;color:var(--muted);margin-top:6px;text-align:center;white-space:nowrap}
 .eq-scale{display:flex;flex-direction:column;justify-content:space-between;margin:48px 6px 25px 0;padding:0}
-.eq-scale span{font-size:10px;color:var(--muted);text-align:right;min-width:28px}
+.eq-scale span{font-size:13px;color:var(--muted);text-align:right;min-width:28px}
 .eq-actions{display:flex;gap:10px;margin-top:16px;flex-wrap:wrap;align-items:center}
 .presets{margin-top:0}
 .presets .select{min-width:160px;width:auto}
 #se-tabs,#ba-tabs{flex-wrap:wrap}
-#se-tabs .tab,#ba-tabs .tab{flex:0 0 auto;padding:8px 12px;font-size:12px;border:1px solid var(--border);background:var(--surface-2)}
+#se-tabs .tab,#ba-tabs .tab{flex:0 0 auto;min-height:44px;padding:8px 12px;font-size:14px;border:1px solid var(--border);background:var(--surface-2)}
 #se-tabs .tab.on,#ba-tabs .tab.on{background:var(--brand);border-color:var(--brand);color:#fff}
 </style>
 <script src='/lang.js'></script>
-</head><body>
+</head><body class='standalone'>
 <div class='wrap wrap-wide'>
-<div class='lang-bar'><select id='lang-select' onchange='setLang(this.value)' class='lang-switch'><option value='zh'>中文</option><option value='en'>English</option></select></div>
-<div class='header'><h1 data-i18n='eq_header'>Equalizer</h1><p id='eq-subtitle' data-i18n='eq_subtitle_15band'>15-Band Parametric EQ</p></div>
-<div class='nav'><a href='/#general' data-i18n='nav_back_to_settings'>&#8592; Back to Settings</a></div>
+<div class='preferences shell-preferences'><label class='preference'><span data-i18n='theme_label'>Appearance</span><select id='theme-select' data-theme-select disabled onchange='setTheme(this.value)' class='lang-switch'><option value='system' data-i18n='theme_system'>System</option><option value='light' data-i18n='theme_light'>Light</option><option value='dark' data-i18n='theme_dark'>Dark</option></select></label><label class='preference'><span data-i18n='language_label'>Language</span><select id='lang-select' onchange='setLang(this.value)' class='lang-switch'><option value='zh'>中文</option><option value='en'>English</option></select></label></div>
+<div class='header'><p class='eyebrow' data-product-name></p><h1 data-i18n='eq_header'>Equalizer</h1><p id='eq-subtitle' data-i18n='eq_subtitle_15band'>15-Band Parametric EQ</p></div>
+<div class='nav'><a href='/#audio' data-i18n='nav_back_to_settings'>&#8592; Back to settings</a></div>
 <div class='card' id='eq-card'><h2 data-i18n='eq_bands_title'>EQ Bands</h2>
-<div style='display:flex'>
+<p class='hint eq-scroll-hint' data-i18n='eq_scroll_hint'>Swipe horizontally to see all bands.</p>
+<div class='eq-scroll' tabindex='0' role='region' aria-label='EQ bands' data-i18n-aria-label='eq_bands_title'>
 <div class='eq-scale'><span>+15</span><span>+7</span><span>0</span><span>-7</span><span>-15</span></div>
 <div class='eq-container' id='eq-sliders'></div>
 </div>
@@ -47,7 +49,7 @@
 <option value='loudness' data-i18n='preset_loudness'>Loudness</option>
 </select></div>
 </div>
-<div id='eq-msg'></div>
+<div id='eq-msg' role='status'></div>
 </div>
 <div class='card' id='sub-card' style='display:none'><h2 data-i18n='sub_title'>Subwoofer</h2>
 <div class='form-group'><label for='sub-level' data-i18n='sub_level_label'>Sub Level</label>
@@ -62,7 +64,7 @@
 </div>
 <div class='card' id='se-card' style='display:none'><h2 data-i18n='per_way_eq_title'>Per-Way EQ</h2>
 <div class='tabs' id='se-tabs'></div>
-<div style='display:flex'>
+<div class='eq-scroll' tabindex='0' role='region' aria-label='Per-way EQ bands'>
 <div class='eq-scale'><span>+15</span><span>+7</span><span>0</span><span>-7</span><span>-15</span></div>
 <div class='eq-container' id='se-sliders'></div>
 </div>
@@ -87,7 +89,7 @@
 </div>
 <div class='card' id='ba-eq-card' style='display:none'><h2 data-i18n='per_driver_eq_title'>Per-Driver EQ</h2>
 <div class='tabs' id='ba-tabs'></div>
-<div style='display:flex'>
+<div class='eq-scroll' tabindex='0' role='region' aria-label='Per-driver EQ bands'>
 <div class='eq-scale'><span>+15</span><span>+7</span><span>0</span><span>-7</span><span>-15</span></div>
 <div class='eq-container' id='ba-sliders'></div>
 </div>
@@ -112,6 +114,7 @@ function buildSliders(){
     var d=document.createElement('div');d.className='eq-band';
     var v=document.createElement('div');v.className='val';v.id='val-'+i;v.textContent=fmtGain(gains[i]);
     var s=document.createElement('input');s.type='range';s.min=-15;s.max=15;s.step=1;s.value=gains[i];s.dataset.band=i;
+    s.setAttribute('aria-label',fmtFreq(FREQS[i])+' Hz');
     s.addEventListener('input',function(e){
       var b=parseInt(e.target.dataset.band);gains[b]=parseFloat(e.target.value);
       document.getElementById('val-'+b).textContent=fmtGain(gains[b]);
@@ -144,6 +147,7 @@ function renderWaySliders(id,prefix,freqs,vals,onChange){
     v.textContent=fmtGain(vals[i]);
     var s=document.createElement('input');s.type='range';s.min=-15;s.max=15;
     s.step=1;s.value=vals[i];s.dataset.band=i;
+    s.setAttribute('aria-label',Math.round(freqs[i]||0)+' Hz');
     s.addEventListener('input',function(e){
       var b=parseInt(e.target.dataset.band,10);
       var g=parseFloat(e.target.value);
@@ -229,7 +233,7 @@ async function applySubEQ(){
       body:JSON.stringify({gains:g})});
     var d=await r.json();
     if(d.success){bamsg('se-eq-msg',t('msg_eq_applied'),'ok');}
-    else{bamsg('se-eq-msg',d.error||t('msg_failed'),'err');
+    else{bamsg('se-eq-msg',t('msg_failed'),'err');
       document.getElementById('se-apply-btn').disabled=false;}}
   catch(e){bamsg('se-eq-msg',t('eq_err_applying'),'err');
     document.getElementById('se-apply-btn').disabled=false;}
@@ -250,7 +254,7 @@ async function saveSub(){
       /* The firmware only re-spaces and flattens the bands when the corner
          actually moves, so redraw from what it reports. */
       if(hasXo){seLoad(Object.assign({bands:seBands},d));}}
-    else{submsg(d.error||t('msg_failed'),'err');}}
+    else{submsg(t('msg_failed'),'err');}}
   catch(e){submsg(t('eq_err_saving_sub'),'err');}
 }
 function updateSliders(){
@@ -263,14 +267,10 @@ function updateSliders(){
   dirty=false;document.getElementById('apply-btn').disabled=true;
 }
 function msg(txt,type){
-  var e=document.getElementById('eq-msg');
-  e.innerHTML='<div class="msg '+type+'">'+txt+'</div>';
-  setTimeout(function(){e.innerHTML='';},3000);
+  bamsg('eq-msg',txt,type);
 }
 function submsg(txt,type){
-  var e=document.getElementById('sub-msg');
-  e.innerHTML='<div class="msg '+type+'">'+txt+'</div>';
-  setTimeout(function(){e.innerHTML='';},3000);
+  bamsg('sub-msg',txt,type);
 }
 async function loadEQ(){
   /* Boards without the shared 15-band EQ (e.g. TAS57xx) do not serve this
@@ -286,7 +286,7 @@ async function applyEQ(){
   try{var r=await fetch('/api/eq',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({gains:gains})});
     var d=await r.json();
     if(d.success){msg(t('msg_eq_applied'),'ok');dirty=false;}
-    else{msg(d.error||t('msg_failed'),'err');document.getElementById('apply-btn').disabled=false;}}
+    else{msg(t('msg_failed'),'err');document.getElementById('apply-btn').disabled=false;}}
   catch(e){msg(t('eq_err_applying'),'err');document.getElementById('apply-btn').disabled=false;}
 }
 function flatEQ(){
@@ -335,8 +335,11 @@ function baRender(){
 }
 function bamsg(id,txt,type){
   var e=document.getElementById(id);
-  e.innerHTML='<div class="msg '+type+'">'+txt+'</div>';
-  setTimeout(function(){e.innerHTML='';},3000);
+  clearTimeout(e.messageTimer);
+  e.replaceChildren();
+  var message=document.createElement('div');message.className='msg '+type;message.textContent=txt;
+  e.appendChild(message);
+  if(type==='ok')e.messageTimer=setTimeout(function(){e.replaceChildren();},4000);
 }
 async function loadBiamp(){
   try{var r=await fetch('/api/audio/biamp');if(!r.ok)return;
@@ -383,7 +386,7 @@ async function saveBiamp(){
       });
       baRender();
       document.getElementById('ba-apply-btn').disabled=true;}
-    else{bamsg('ba-msg',d.error||t('msg_failed'),'err');}}
+    else{bamsg('ba-msg',t('msg_failed'),'err');}}
   catch(e){bamsg('ba-msg',t('eq_err_saving_crossover'),'err');}
 }
 async function applyBiampEQ(){
@@ -394,7 +397,7 @@ async function applyBiampEQ(){
       body:JSON.stringify({gains:g})});
     var d=await r.json();
     if(d.success){bamsg('ba-eq-msg',t('msg_eq_applied'),'ok');}
-    else{bamsg('ba-eq-msg',d.error||t('msg_failed'),'err');
+    else{bamsg('ba-eq-msg',t('msg_failed'),'err');
       document.getElementById('ba-apply-btn').disabled=false;}}
   catch(e){bamsg('ba-eq-msg',t('eq_err_applying'),'err');
     document.getElementById('ba-apply-btn').disabled=false;}

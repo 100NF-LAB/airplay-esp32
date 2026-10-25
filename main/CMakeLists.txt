@@ -30,6 +30,8 @@ set( SRC_FILES
     "hap/srp.c"
     "hap/tlv8.c"
     "network/wifi.c"
+    "network/hostname.c"
+    "network/hostname_api.c"
     "network/mdns_airplay.c"
     "network/ptp_clock.c"
     "network/ntp_clock.c"
@@ -74,6 +76,8 @@ if(CONFIG_PRODUCT_ANYPLAY_CUBE)
     list(APPEND SRC_FILES
         "products/anyplay_cube/bt_uart.c"
         "products/anyplay_cube/bt_output_policy.c"
+        "products/anyplay_cube/name_follow.c"
+        "products/anyplay_cube/name_follow_api.c"
         "products/anyplay_cube/uart_frame.c")
 elseif(CONFIG_PRODUCT_DSPBOX_PRO AND CONFIG_BT_SOC_UART_ENABLE)
     list(APPEND SRC_FILES

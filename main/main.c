@@ -9,6 +9,7 @@
 #include "led.h"
 #include "hap.h"
 #include "mdns_airplay.h"
+#include "hostname.h"
 #include "nvs_flash.h"
 #include "playback_control.h"
 #include "ptp_clock.h"
@@ -239,6 +240,11 @@ void app_main(void) {
   }
   ESP_ERROR_CHECK(ret);
   ESP_ERROR_CHECK(settings_init());
+  esp_err_t hostname_err = hostname_init();
+  if (hostname_err != ESP_OK) {
+    ESP_LOGW(TAG, "Using fallback hostname after settings error: %s",
+             esp_err_to_name(hostname_err));
+  }
   ESP_ERROR_CHECK(product_runtime_init());
 #ifdef CONFIG_DAC_TAS57XX
   // Load persisted sub level offset (pre-init safe; applied on first volume).
@@ -370,6 +376,7 @@ void app_main(void) {
 
   // Start services that work on any interface
   web_server_start(80);
+  mdns_network_init(80);
   task_create_spiram(network_monitor_task, "net_mon", 4096, NULL, 5, NULL,
                      NULL);
 

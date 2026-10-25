@@ -16,12 +16,15 @@
 #include "led.h"
 #include "wifi.h"
 #include "ethernet.h"
+#include "hostname_api.h"
 #include "ota.h"
 #include "log_stream.h"
 #include "rtsp_server.h"
 #include "audio_output.h"
 #ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
 #include "bt_uart.h"
+#include "name_follow.h"
+#include "name_follow_api.h"
 #endif
 #include "esp_app_desc.h"
 #include "esp_timer.h"
@@ -375,16 +378,20 @@ static esp_err_t wifi_config_get_handler(httpd_req_t *req) {
   return wifi_config_apply(req, ssid, password);
 }
 
+static char *recv_body(httpd_req_t *req, size_t max_len);
+
 static esp_err_t device_name_handler(httpd_req_t *req) {
-  char content[256];
-  int ret = httpd_req_recv(req, content, sizeof(content) - 1);
-  if (ret <= 0) {
-    httpd_resp_send_500(req);
+  char *content = recv_body(req, 512);
+  if (!content) {
+    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Incomplete request body");
     return ESP_FAIL;
   }
-  content[ret] = '\0';
-
-  cJSON *json = cJSON_Parse(content);
+  cJSON *json =
+      memchr(content, '\0', req->content_len) || strstr(content, "\\u0000")
+          ? NULL
+          : cJSON_ParseWithLengthOpts(content, req->content_len + 1, NULL,
+                                      true);
+  free(content);
   if (!json) {
     httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid JSON");
     return ESP_FAIL;
@@ -395,14 +402,20 @@ static esp_err_t device_name_handler(httpd_req_t *req) {
 
   if (name_json && cJSON_IsString(name_json)) {
     const char *name = cJSON_GetStringValue(name_json);
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+    esp_err_t err = name_follow_set_manual_name(name);
+#else
     esp_err_t err = settings_set_device_name(name);
+#endif
     if (err == ESP_OK) {
-      wifi_set_hostname(name);
-      ethernet_set_hostname(name);
 #ifdef CONFIG_PRODUCT_DSPBOX_PRO
       display_request_redraw();
 #endif
       cJSON_AddBoolToObject(response, "success", true);
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+      cJSON_AddStringToObject(response, "name", name);
+      cJSON_AddBoolToObject(response, "restart_required", false);
+#endif
     } else {
       cJSON_AddBoolToObject(response, "success", false);
       cJSON_AddStringToObject(response, "error", esp_err_to_name(err));
@@ -1145,6 +1158,10 @@ static esp_err_t theme_css_handler(httpd_req_t *req) {
   return serve_spiffs_file(req, "/spiffs/www/theme.css", "text/css");
 }
 
+static esp_err_t ui_js_handler(httpd_req_t *req) {
+  return serve_spiffs_file(req, "/spiffs/www/ui.js", "application/javascript");
+}
+
 static esp_err_t product_manifest_handler(httpd_req_t *req) {
   httpd_resp_set_hdr(req, "Cache-Control", "no-store");
   return serve_spiffs_file(req, "/spiffs/www/product-manifest.json",
@@ -1158,14 +1175,16 @@ static void product_metadata(cJSON *info) {
   cJSON_AddStringToObject(info, "device_model_disp", CONFIG_DEVICE_MODEL_DISP);
   cJSON_AddStringToObject(info, "firmware_version", app->version);
   cJSON_AddStringToObject(info, "airplay_version", UPSTREAM_VERSION);
-  cJSON_AddNumberToObject(info, "webui_schema", 1);
+  cJSON_AddNumberToObject(info, "webui_schema", 2);
   cJSON *capabilities = cJSON_AddObjectToObject(info, "capabilities");
 #ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
   cJSON_AddBoolToObject(capabilities, "bt_transmitter", true);
   cJSON_AddBoolToObject(capabilities, "audio_sync", true);
+  cJSON_AddBoolToObject(capabilities, "name_follow", true);
 #else
   cJSON_AddBoolToObject(capabilities, "bt_transmitter", false);
   cJSON_AddBoolToObject(capabilities, "audio_sync", false);
+  cJSON_AddBoolToObject(capabilities, "name_follow", false);
 #endif
 #ifdef CONFIG_PRODUCT_DSPBOX_PRO
   cJSON_AddBoolToObject(capabilities, "bp1048", true);
@@ -1763,6 +1782,13 @@ static esp_err_t system_info_handler(httpd_req_t *req) {
   }
   settings_get_device_name(device_name, sizeof(device_name));
 
+  if (hostname_api_add_status(info) != ESP_OK) {
+    cJSON_Delete(info);
+    cJSON_Delete(json);
+    httpd_resp_send_500(req);
+    return ESP_FAIL;
+  }
+
   cJSON_AddStringToObject(info, "ip", ip_str);
   cJSON_AddStringToObject(info, "mac", mac_str);
   cJSON_AddStringToObject(info, "device_name", device_name);
@@ -1803,6 +1829,11 @@ static esp_err_t system_info_handler(httpd_req_t *req) {
     }
   }
   product_metadata(info);
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+  cJSON *name_status = name_follow_api_status();
+  cJSON_AddItemToObject(info, "name_follow",
+                        name_status ? name_status : cJSON_CreateNull());
+#endif
   cJSON_AddStringToObject(info, "reset_reason",
                           reset_reason_str(esp_reset_reason()));
   cJSON_AddNumberToObject(info, "uptime_s",
@@ -2135,6 +2166,7 @@ esp_err_t web_server_start(uint16_t port) {
   config.max_uri_handlers += 3; // /lang.js + language get/post
   config.max_uri_handlers += 1; // /brand.js
   config.max_uri_handlers += 1; // /theme.css
+  config.max_uri_handlers += 2; // /ui.js + hostname POST
   config.max_uri_handlers += 1; // product SPIFFS identity
   config.max_uri_handlers += 2; // wifi config GET + system restart GET
 #ifdef CONFIG_PRODUCT_DSPBOX_PRO
@@ -2142,6 +2174,7 @@ esp_err_t web_server_start(uint16_t port) {
 #endif
 #ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
   config.max_uri_handlers += 10; // cached Bluetooth, sync and product script
+  config.max_uri_handlers += 2;  // name follow get/post
 #endif
 #ifdef DAC_HAS_SUB_OFFSET
   config.max_uri_handlers += 2; // sub level get/post
@@ -2179,6 +2212,10 @@ esp_err_t web_server_start(uint16_t port) {
   httpd_uri_t theme_css_uri = {
       .uri = "/theme.css", .method = HTTP_GET, .handler = theme_css_handler};
   httpd_register_uri_handler(s_server, &theme_css_uri);
+
+  httpd_uri_t ui_js_uri = {
+      .uri = "/ui.js", .method = HTTP_GET, .handler = ui_js_handler};
+  httpd_register_uri_handler(s_server, &ui_js_uri);
 
   httpd_uri_t brand_js_uri = {
       .uri = "/brand.js", .method = HTTP_GET, .handler = brand_js_handler};
@@ -2242,6 +2279,11 @@ esp_err_t web_server_start(uint16_t port) {
                                  .method = HTTP_POST,
                                  .handler = device_name_handler};
   httpd_register_uri_handler(s_server, &device_name_uri);
+
+  httpd_uri_t hostname_uri = {.uri = "/api/device/hostname",
+                              .method = HTTP_POST,
+                              .handler = hostname_api_post_handler};
+  httpd_register_uri_handler(s_server, &hostname_uri);
 
   httpd_uri_t led_brightness_get_uri = {.uri = "/api/led/brightness",
                                         .method = HTTP_GET,
@@ -2336,6 +2378,12 @@ esp_err_t web_server_start(uint16_t port) {
   httpd_register_uri_handler(s_server, &audio_sync_post_uri);
 
   const httpd_uri_t bt_routes[] = {
+      {.uri = "/api/device/name-follow",
+       .method = HTTP_GET,
+       .handler = name_follow_api_get_handler},
+      {.uri = "/api/device/name-follow",
+       .method = HTTP_POST,
+       .handler = name_follow_api_post_handler},
       {.uri = "/api/bt/status",
        .method = HTTP_GET,
        .handler = bt_status_get_handler},

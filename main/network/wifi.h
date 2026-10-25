@@ -65,8 +65,7 @@ esp_err_t wifi_get_ap_ip_str(char *ip_str, size_t len);
 void wifi_stop(void);
 
 /**
- * Set the DHCP hostname from the given device name.
- * Sanitizes to a valid DNS label (lowercase, hyphens for spaces/symbols).
- * Takes effect on the next DHCP transaction.
+ * Apply this boot's independent hostname to the STA interface.
+ * Pending hostname edits only take effect after a device restart.
  */
-void wifi_set_hostname(const char *device_name);
+void wifi_set_hostname(void);

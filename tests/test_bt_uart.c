@@ -38,6 +38,11 @@ static unsigned written_count;
 
 int64_t esp_timer_get_time(void) { return (int64_t)host_time * 1000; }
 esp_err_t settings_get_volume(float *db) { *db = -15.0f; return ESP_OK; }
+static bool named_connected;
+static char named_address[18], named_speaker[97];
+void name_follow_peer_update(bool active, const char *address, const char *name) {
+  named_connected=active;strlcpy(named_address,address,sizeof(named_address));strlcpy(named_speaker,name,sizeof(named_speaker));
+}
 QueueHandle_t xQueueCreate(unsigned capacity, unsigned item_size) {
   struct host_queue *q = calloc(1, sizeof(*q)); assert(q);
   q->capacity = capacity; q->item_size = item_size;
@@ -141,7 +146,7 @@ static void test_partial_crc_and_restart_handshake(void) {
   reset_test(); online = false;
   assert(send_request(make_request("system.hello", NULL, HELLO, 0, 0))); assert(ack->id == 0);
   response("done", "{\"ready\":true,\"protocol\":\"A2DP-UART/1.1\",\"next_id\":313,\"features\":[\"avrcp_absolute_volume\"]}");
-  assert(online && next_id == 313 && has_volume);
+  assert(online && next_id == 313 && has_volume && !has_metadata);
   assert(send_request(make_request("system.ping", NULL, NORMAL, 0, 0))); assert(ack->id == 313);
 }
 static void test_pairing_priority(void) {
@@ -393,6 +398,59 @@ static void test_track_progress_bridge(void) {
   track_snapshot(host_time, &position, &duration);
   assert(position == MEDIA_TIME_UNKNOWN && duration == 7000);
 }
+static void test_connected_name_identity(void) {
+  reset_test();
+  seed_cache(&lists[1].cache,"{\"items\":[{\"address\":\"AA:BB:CC:DD:EE:01\",\"name\":\"Wrong speaker\"},{\"address\":\"AA:BB:CC:DD:EE:02\",\"name\":\"Correct speaker\"}]}");
+  seed_cache(&caches[0],"{\"bt_state\":\"connected\",\"peer\":\"AA:BB:CC:DD:EE:02\"}");
+  update_peer_name();assert(named_connected&&!strcmp(named_speaker,"Correct speaker"));
+  replace(caches[0].data,"peer_name",cJSON_CreateString("Fresh remote name"));update_peer_name();assert(!strcmp(named_speaker,"Fresh remote name"));
+  online=false;update_peer_name();assert(!named_connected&&!named_speaker[0]);
+  online=true;seed_cache(&caches[0],"{\"bt_state\":\"connected\",\"peer\":\"AA:BB:CC:DD:EE:03\"}");
+  update_peer_name();assert(named_connected&&!named_speaker[0]);
+}
+static void test_track_metadata_bridge(void) {
+  reset_test(); seed_connected();
+  bt_uart_media_update(NULL, "Artist A", "Album A", true, 1200, 9000);
+  bt_uart_media_update("Song A", NULL, NULL, false, 0, 0);
+  uint32_t position, duration;
+  track_snapshot(host_time, &position, &duration);
+  assert(position == 1200 && duration == 9000);
+  assert(!strcmp(track_artist, "Artist A") && !strcmp(track_album, "Album A"));
+  /* The old hook treats an absent/empty title as a progress-only update. */
+  bt_uart_track_update("", false, 0, 0);assert(!strcmp(track_title, "Song A"));
+  has_track = true;
+  assert(send_track(host_time));
+  assert(!field(ack->args, "title") && !field(ack->args, "artist") && !field(ack->args, "album"));
+  response("done", "{\"conn_id\":1}");
+  has_metadata = true;host_time += 1000;
+  bt_uart_media_update("Song B", NULL, NULL, true, 300, 10000);
+  track_snapshot(host_time, &position, &duration);
+  assert(position == 300 && duration == 10000 && !track_artist[0] && !track_album[0]);
+  assert(send_track(host_time));
+  assert(!strcmp(str(ack->args, "title"), "Song B"));
+  assert(cJSON_IsString(field(ack->args, "artist")) && !str(ack->args, "artist")[0]);
+  bt_uart_media_update(NULL, "Artist B", "Album B", false, 0, 0);
+  response("done", "{\"conn_id\":1}");
+  assert(track_sent_generation != track_generation);
+  host_time += 1000;assert(send_track(host_time));
+  assert(!strcmp(str(ack->args, "artist"), "Artist B") && !strcmp(str(ack->args, "album"), "Album B"));
+  response("done", "{\"conn_id\":1}");
+  bt_uart_media_update(NULL, "", NULL, false, 0, 0);
+  assert(!track_artist[0] && !strcmp(track_album, "Album B"));
+  bt_uart_media_update("Song C", NULL, NULL, false, 0, 0);
+  track_snapshot(host_time, &position, &duration);
+  assert(position == MEDIA_TIME_UNKNOWN && duration == MEDIA_TIME_UNKNOWN && !track_album[0]);
+  bt_uart_media_update("", NULL, NULL, false, 0, 0);assert(!track_title[0]);
+  char long_title[105];memset(long_title, 'A', 95);memcpy(long_title + 95, "\xe4\xb8\xadZ", 5);
+  bt_uart_media_update(long_title, "Artist", "Album", false, 0, 0);
+  assert(strlen(track_title) == 95);
+  bt_uart_track_reset();
+  assert(!track_title[0] && !track_artist[0] && !track_album[0]);
+  reset_link("3333333333333333");assert(!has_track && !has_metadata);
+  assert(send_request(make_request("system.hello", NULL, HELLO, 0, 0)));
+  response("done", "{\"ready\":true,\"protocol\":\"A2DP-UART/1.2\",\"next_id\":313,\"features\":[\"avrcp_playback_position\",\"avrcp_metadata\"]}");
+  assert(has_track && has_metadata);
+}
 int main(void) {
   assert(bt_uart_init() == ESP_OK);
   test_exact_frame_retry(); test_partial_crc_and_restart_handshake(); test_pairing_priority(); test_missing_completion_recovery();
@@ -404,5 +462,7 @@ int main(void) {
   test_offline_settings_and_fallback(); test_output_health_gates_start();
   test_recovered_error_and_current_reason();
   test_track_progress_bridge();
+  test_track_metadata_bridge();
+  test_connected_name_identity();
   puts("Bluetooth UART coordinator tests passed"); return 0;
 }

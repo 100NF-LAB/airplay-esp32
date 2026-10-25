@@ -3,6 +3,7 @@
 #if defined(CONFIG_PRODUCT_ANYPLAY_CUBE)
 #include "bt_uart.h"
 #include "bt_output_policy.h"
+#include "name_follow.h"
 #endif
 #if defined(CONFIG_PRODUCT_DSPBOX_PRO)
 #include "bt_soc_uart.h"
@@ -10,7 +11,8 @@
 
 esp_err_t product_runtime_init(void) {
 #if defined(CONFIG_PRODUCT_ANYPLAY_CUBE)
-  return bt_uart_init();
+  esp_err_t err = name_follow_init();
+  return err == ESP_OK ? bt_uart_init() : err;
 #else
   return ESP_OK;
 #endif
@@ -58,6 +60,21 @@ void product_track_update(const char *title, bool has_progress,
 void product_track_reset(void) {
 #if defined(CONFIG_PRODUCT_ANYPLAY_CUBE)
   bt_uart_track_reset();
+#endif
+}
+void product_media_update(const char *title, const char *artist,
+                          const char *album, bool has_progress,
+                          uint32_t position_ms, uint32_t duration_ms) {
+#if defined(CONFIG_PRODUCT_ANYPLAY_CUBE)
+  bt_uart_media_update(title, artist, album, has_progress, position_ms,
+                       duration_ms);
+#else
+  (void)title;
+  (void)artist;
+  (void)album;
+  (void)has_progress;
+  (void)position_ms;
+  (void)duration_ms;
 #endif
 }
 void product_output_progress(uint32_t sample_rate, uint8_t slot_bits) {

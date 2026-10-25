@@ -22,6 +22,7 @@
 #include "audio_stream.h"
 #include "product_runtime.h"
 #include "media_progress.h"
+#include "metadata_fields.h"
 #ifdef CONFIG_BT_A2DP_ENABLE
 #include "dac.h"
 #endif
@@ -1445,83 +1446,6 @@ static void format_time_mmss(uint32_t seconds, char *out, size_t out_size) {
 }
 
 /**
- * Parse DMAP-tagged data and extract metadata into struct
- * DMAP format: 4-byte tag, 4-byte BE length, data
- * Common tags:
- *   minm = item name (track title)
- *   asar = artist
- *   asal = album
- *   asgn = genre
- *   asai = album id (64-bit)
- */
-#define DMAP_MAX_NESTING 8
-
-static void parse_dmap_metadata(const uint8_t *data, size_t len,
-                                rtsp_metadata_t *meta, int depth) {
-  size_t pos = 0;
-
-  if (depth > DMAP_MAX_NESTING) {
-    return;
-  }
-
-  while (pos + 8 <= len) {
-    // Read 4-byte tag
-    char tag[5] = {0};
-    memcpy(tag, data + pos, 4);
-    pos += 4;
-
-    // Read 4-byte big-endian length
-    uint32_t item_len = ((uint32_t)data[pos] << 24) |
-                        ((uint32_t)data[pos + 1] << 16) |
-                        ((uint32_t)data[pos + 2] << 8) | data[pos + 3];
-    pos += 4;
-
-    // Subtraction, not pos + item_len: that addition wraps on 32-bit size_t
-    // for a hostile length and would let a malformed frame read out of bounds.
-    if (item_len > len - pos) {
-      break; // Malformed
-    }
-
-    // Extract known metadata tags
-    if (strcmp(tag, "minm") == 0 && item_len > 0) {
-      size_t copy_len = item_len < METADATA_STRING_MAX - 1
-                            ? item_len
-                            : METADATA_STRING_MAX - 1;
-      memcpy(meta->title, data + pos, copy_len);
-      meta->title[copy_len] = '\0';
-      ESP_LOGI(TAG, "  Title  = %s", meta->title);
-    } else if (strcmp(tag, "asar") == 0 && item_len > 0) {
-      size_t copy_len = item_len < METADATA_STRING_MAX - 1
-                            ? item_len
-                            : METADATA_STRING_MAX - 1;
-      memcpy(meta->artist, data + pos, copy_len);
-      meta->artist[copy_len] = '\0';
-      ESP_LOGI(TAG, "  Artist = %s", meta->artist);
-    } else if (strcmp(tag, "asal") == 0 && item_len > 0) {
-      size_t copy_len = item_len < METADATA_STRING_MAX - 1
-                            ? item_len
-                            : METADATA_STRING_MAX - 1;
-      memcpy(meta->album, data + pos, copy_len);
-      meta->album[copy_len] = '\0';
-      ESP_LOGI(TAG, "  Album  = %s", meta->album);
-    } else if (strcmp(tag, "asgn") == 0 && item_len > 0) {
-      size_t copy_len = item_len < METADATA_STRING_MAX - 1
-                            ? item_len
-                            : METADATA_STRING_MAX - 1;
-      memcpy(meta->genre, data + pos, copy_len);
-      meta->genre[copy_len] = '\0';
-      ESP_LOGI(TAG, "  Genre  = %s", meta->genre);
-    } else if (strcmp(tag, "mlit") == 0 || strcmp(tag, "cmst") == 0 ||
-               strcmp(tag, "mdst") == 0) {
-      // Container tags - recurse into them
-      parse_dmap_metadata(data + pos, item_len, meta, depth + 1);
-    }
-
-    pos += item_len;
-  }
-}
-
-/**
  * Parse progress string and populate metadata fields
  * Progress format: "start/current/end" in RTP timestamp units
  * Sample rate is typically 44100
@@ -1564,6 +1488,7 @@ static void handle_set_parameter(int socket, rtsp_conn_t *conn,
   size_t body_len = req->body_len;
   rtsp_event_data_t event_data;
   memset(&event_data, 0, sizeof(event_data));
+  rtsp_metadata_fields_t fields = {0};
   bool has_metadata = false;
   bool has_progress = false;
   uint32_t position_ms = MEDIA_TIME_UNKNOWN, duration_ms = MEDIA_TIME_UNKNOWN;
@@ -1620,7 +1545,8 @@ static void handle_set_parameter(int socket, rtsp_conn_t *conn,
     // DMAP-tagged metadata (AirPlay 1)
     if (body && body_len > 0) {
       ESP_LOGI(TAG, "Received DMAP metadata (%zu bytes)", body_len);
-      parse_dmap_metadata(body, body_len, &event_data.metadata, 0);
+      rtsp_parse_dmap_metadata(body, body_len, &event_data.metadata, &fields,
+                               0);
       has_metadata = true;
     }
   } else if (strstr(req->content_type, "image/jpeg") ||
@@ -1648,25 +1574,8 @@ static void handle_set_parameter(int socket, rtsp_conn_t *conn,
         ESP_LOGI(TAG, "SET_PARAMETER: rate=%.2f", rate);
       }
       // Try to extract metadata from bplist (AirPlay 2)
-      char str_val[METADATA_STRING_MAX];
-      if (bplist_find_string(body, body_len, "itemName", str_val,
-                             sizeof(str_val))) {
-        ESP_LOGI(TAG, "Metadata: Title = %s", str_val);
-        strlcpy(event_data.metadata.title, str_val, METADATA_STRING_MAX);
-        has_metadata = true;
-      }
-      if (bplist_find_string(body, body_len, "artistName", str_val,
-                             sizeof(str_val))) {
-        ESP_LOGI(TAG, "Metadata: Artist = %s", str_val);
-        strlcpy(event_data.metadata.artist, str_val, METADATA_STRING_MAX);
-        has_metadata = true;
-      }
-      if (bplist_find_string(body, body_len, "albumName", str_val,
-                             sizeof(str_val))) {
-        ESP_LOGI(TAG, "Metadata: Album = %s", str_val);
-        strlcpy(event_data.metadata.album, str_val, METADATA_STRING_MAX);
-        has_metadata = true;
-      }
+      rtsp_parse_bplist_metadata(body, body_len, &event_data.metadata, &fields);
+      has_metadata |= fields.title || fields.artist || fields.album;
       // Progress info from bplist
       double elapsed = 0, duration = 0;
       if (bplist_find_real(body, body_len, "elapsed", &elapsed)) {
@@ -1694,8 +1603,16 @@ static void handle_set_parameter(int socket, rtsp_conn_t *conn,
   }
 
   if (has_metadata) {
-    product_track_update(event_data.metadata.title, has_progress, position_ms,
-                         duration_ms);
+    if (fields.title)
+      ESP_LOGI(TAG, "Metadata: Title = %s", event_data.metadata.title);
+    if (fields.artist)
+      ESP_LOGI(TAG, "Metadata: Artist = %s", event_data.metadata.artist);
+    if (fields.album)
+      ESP_LOGI(TAG, "Metadata: Album = %s", event_data.metadata.album);
+    product_media_update(fields.title ? event_data.metadata.title : NULL,
+                         fields.artist ? event_data.metadata.artist : NULL,
+                         fields.album ? event_data.metadata.album : NULL,
+                         has_progress, position_ms, duration_ms);
     rtsp_events_emit(RTSP_EVENT_METADATA, &event_data);
   }
 

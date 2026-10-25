@@ -121,7 +121,7 @@ def stage_assets(product, destination):
     write_json(destination / "www" / "product-manifest.json", {
         "product_id": product, "product_version": product_version(product),
         "upstream_version": (ROOT / "version.txt").read_text().strip(),
-        "webui_schema": 1,
+        "webui_schema": 2,
     })
 
 

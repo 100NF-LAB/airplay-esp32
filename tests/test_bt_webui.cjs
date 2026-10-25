@@ -66,6 +66,12 @@ assert.match(el('bt-volume-actual').textContent, /^63\/127/);
 assert(el('bt-track-progress').textContent.includes('42.0'));
 assert(el('bt-track-progress').textContent.includes('41.9'));
 assert(el('bt-track-progress').textContent.includes('180.0'));
+assert.equal(el('bt-state').textContent, '已连接', 'Transmission state must not claim audible playback');
+assert(!el('bt-notice').textContent.includes('speaker_absolute_volume'), 'Internal policy reasons belong in diagnostics');
+context.btRenderStatus({...status, online: false});
+assert.equal(el('bt-state').textContent, '未知', 'Cached connection state must not appear current while the module is offline');
+assert(!el('bt-notice').textContent.includes('UART'), 'Ordinary offline feedback must not expose hardware wiring details');
+context.btRenderStatus(status);
 
 // Remote names and nested diagnostic errors remain literal text.
 const injection = '<img src=x onerror=alert(1)>';
@@ -133,6 +139,58 @@ async function run() {
   assert.equal(context.btOperations.get(8).settings, true);
   context.btOperations.clear();
 
+  // Editing explicit-save toggles must survive polling, transport rejection,
+  // and an accepted operation that later fails. Only completion clears edits.
+  const savedControls = [];
+  context.window.markSettingsSaved = control => savedControls.push(control);
+  context.btMarkToggleDirty('volume_sync');
+  el('bt-volume-sync').checked = false;
+  context.btRenderStatus(status);
+  assert.equal(el('bt-volume-sync').checked, false);
+  context.btFetch = async () => { throw new Error('PRIVATE_INTERNAL_FAILURE'); };
+  await context.btSaveToggle('volume_sync', el('bt-volume-sync'));
+  context.btRenderStatus(status);
+  assert.equal(el('bt-volume-sync').checked, false, 'Failed save must retain the user edit');
+  assert(!el('bt-volume-sync-msg').textContent.includes('PRIVATE_INTERNAL_FAILURE'));
+  context.btFetch = async () => ({ operation_id: 20 });
+  await context.btSaveToggle('volume_sync', el('bt-volume-sync'));
+  assert.equal(el('bt-volume-sync-save').disabled, true);
+  assert.equal(el('bt-volume-sync').disabled, true);
+  context.btFetch = async () => ({ state: 'failed', error: {code: 'INTERNAL_POLICY_ERROR'} });
+  await context.btPollOperations();
+  context.btRenderStatus(status);
+  assert.equal(el('bt-volume-sync').checked, false);
+  assert.equal(context.btToggleDirty.volume_sync, true);
+  assert(!el('bt-volume-sync-msg').textContent.includes('INTERNAL_POLICY_ERROR'));
+  context.btFetch = async () => ({ operation_id: 21 });
+  await context.btSaveToggle('volume_sync', el('bt-volume-sync'));
+  context.btFetch = async () => ({ state: 'done' });
+  await context.btPollOperations();
+  assert.equal(context.btToggleDirty.volume_sync, undefined);
+  assert(savedControls.includes(el('bt-volume-sync')));
+  assert(el('bt-volume-sync-msg').textContent.includes('完成'));
+
+  // Codec submission is not completion. Preserve both draft values if the
+  // queued save fails; cancellation restores ordinary polling updates.
+  el('bt-codec').value = 'aac';
+  el('bt-aac-bitrate').value = '192';
+  context.btMarkSettingsDirty();
+  context.btFetch = async () => ({ operation_id: 22 });
+  await context.btSaveCodec();
+  context.btRenderStatus(status);
+  assert.equal(el('bt-codec').value, 'aac');
+  assert.equal(el('bt-aac-bitrate').value, '192');
+  context.btFetch = async () => ({ state: 'failed', error: 'REJECTED' });
+  await context.btPollOperations();
+  context.btRenderStatus(status);
+  assert.equal(context.btSettingsDirty, true);
+  assert.equal(el('bt-codec').value, 'aac');
+  assert(el('bt-codec-msg').textContent.includes('操作未完成'));
+  context.window.discardAnyPlayEdits();
+  context.btRenderStatus(status);
+  assert.equal(el('bt-codec').value, 'sbc');
+  assert.equal(el('bt-aac-bitrate').value, 256);
+
   context.btOperations.set(9, { label: 'connect', started: Date.now() });
   context.btFetch = async () => { throw new Error('Temporary network failure'); };
   await context.btPollOperations();
@@ -147,6 +205,22 @@ async function run() {
   document.hidden = true;
   context.btSchedulePoll();
   assert.equal(timers.at(-1).delay, 5000);
+
+  // A failed initial audio-offset read cannot enable or save the markup's
+  // default value. A successful retry establishes the saved baseline.
+  context.msg = (id, text) => { el(id).textContent = text; };
+  context.btFetch = async () => { throw new Error('Offset unavailable'); };
+  await context.loadAudioSync();
+  assert.equal(el('audio-sync-offset').disabled, true);
+  assert.equal(el('audio-sync-save').disabled, true);
+  assert.equal(el('audio-sync-reset').disabled, true);
+  assert.equal(el('audio-sync-msg').children.at(-1).tagName, 'button');
+  await context.saveAudioSync(); // No request or implicit default save.
+  context.btFetch = async () => ({success: true, offset_ms: -200, min_ms: -1000, max_ms: 1000});
+  await context.loadAudioSync();
+  assert.equal(el('audio-sync-offset').value, -200);
+  assert.equal(el('audio-sync-save').disabled, false);
+  assert(savedControls.includes(el('audio-sync-offset')));
   console.log('Bluetooth WebUI tests passed: safe text, schema, pairing, settings, operations, poll timing');
 }
 run().catch(error => { console.error(error); process.exitCode = 1; });

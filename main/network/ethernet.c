@@ -4,7 +4,7 @@
 
 #include "ethernet.h"
 
-#include "settings.h"
+#include "hostname.h"
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_netif.h"
@@ -24,8 +24,6 @@
 static const char *TAG = "ethernet";
 
 #define ETH_SPI_CLOCK_MHZ 20
-// lwIP DHCP hostnames are limited to 31 characters plus the trailing NUL.
-#define DHCP_HOSTNAME_MAX_LEN 31
 
 static esp_netif_t *s_eth_netif = NULL;
 static esp_eth_handle_t s_eth_handle = NULL;
@@ -182,9 +180,7 @@ esp_err_t ethernet_init(void) {
   ESP_ERROR_CHECK(esp_netif_attach(s_eth_netif, glue));
 
   // Set hostname before DHCP starts
-  char dev_name[65];
-  settings_get_device_name(dev_name, sizeof(dev_name));
-  ethernet_set_hostname(dev_name);
+  ethernet_set_hostname();
 
   // Start Ethernet
   ret = esp_eth_start(s_eth_handle);
@@ -198,12 +194,11 @@ esp_err_t ethernet_init(void) {
   return ESP_OK;
 }
 
-void ethernet_set_hostname(const char *device_name) {
-  if (!s_eth_netif || !device_name) {
+void ethernet_set_hostname(void) {
+  const char *hostname = hostname_get_boot();
+  if (!s_eth_netif || !hostname[0]) {
     return;
   }
-  char hostname[DHCP_HOSTNAME_MAX_LEN + 1];
-  settings_device_name_to_hostname(device_name, hostname, sizeof(hostname));
   esp_err_t err = esp_netif_set_hostname(s_eth_netif, hostname);
   if (err != ESP_OK) {
     ESP_LOGE(TAG, "Failed to set hostname '%s': %s", hostname,

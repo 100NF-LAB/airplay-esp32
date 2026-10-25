@@ -20,6 +20,10 @@ void bt_uart_set_playing(bool playing);
  */
 void bt_uart_track_update(const char *title, bool has_progress,
                           uint32_t position_ms, uint32_t duration_ms);
+/* NULL leaves a text field unchanged; an empty string explicitly clears it. */
+void bt_uart_media_update(const char *title, const char *artist,
+                          const char *album, bool has_progress,
+                          uint32_t position_ms, uint32_t duration_ms);
 void bt_uart_track_reset(void);
 void bt_uart_volume_changed(float airplay_db);
 /* Successful I2S writes publish output health without waiting for control. */

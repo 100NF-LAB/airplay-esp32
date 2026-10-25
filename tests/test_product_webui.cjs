@@ -15,10 +15,21 @@ for (const name of fs.readdirSync(root)) {
 }
 const ids = [...html.matchAll(/\bid=['"]([^'"]+)['"]/g)].map(m => m[1]);
 assert.equal(new Set(ids).size, ids.length, 'Shared HTML IDs must be unique');
+const translations = vm.createContext({ document: { addEventListener() {}, createElement() { return {}; }, head: { appendChild() {} } }, localStorage: { getItem() { return null; } } });
+translations.window = translations;
+vm.runInContext(fs.readFileSync(path.join(root, 'lang.js'), 'utf8'), translations);
+assert.deepEqual(Object.keys(translations.I18N.zh).sort(), Object.keys(translations.I18N.en).sort(), 'Both languages have the same keys');
+for (const page of ['index.html','logs.html','eq.html']) {
+  const markup=fs.readFileSync(path.join(root,page),'utf8');
+  for (const match of markup.matchAll(/data-i18n(?:-placeholder|-aria-label|-title)?=['"]([^'"]+)['"]/g)) {
+    for (const language of ['zh','en']) assert.equal(typeof translations.I18N[language][match[1]],'string',`${page}: untranslated ${language} ${match[1]}`);
+  }
+}
 
 class Element {
   constructor() {
     this.children = []; this.style = {}; this.value = ''; this.hidden = false;
+    this.dataset = {}; this.attributes = {};
     this.options = Array.from({ length: 4 }, () => ({})); this.files = [];
     this.classList = { toggle() {}, remove() {}, add() {} };
   }
@@ -28,7 +39,9 @@ class Element {
   append(...nodes) { this.children.push(...nodes); }
   appendChild(node) { this.children.push(node); return node; }
   replaceChildren(...nodes) { this.text = ''; this.children = nodes; }
-  setAttribute() {} addEventListener() {} getAttribute() { return ''; }
+  setAttribute(key, value) { this.attributes[key] = value; }
+  addEventListener() {} getAttribute(key) { return this.attributes[key] || ''; }
+  focus() {} select() {} setSelectionRange() {}
   querySelector() { return new Element(); } checkValidity() { return true; }
 }
 
@@ -39,7 +52,7 @@ async function verifyProduct(product, capabilities) {
   let otaError = false;
   let assetOverride = {};
   const document = {
-    hidden: false, title: '', documentElement: { lang: 'en' }, body: new Element(),
+    hidden: false, title: '', documentElement: new Element(), body: new Element(),
     getElementById(id) { assert(elements.has(id), `Missing ${id}`); return elements.get(id); },
     createElement() { return new Element(); }, querySelectorAll() { return []; }, addEventListener() {},
     head: { appendChild(script) {
@@ -51,29 +64,38 @@ async function verifyProduct(product, capabilities) {
     } },
   };
   const context = vm.createContext({
-    document, console, Map, Date, Number, String, Math, JSON,
+    document, console, Map, Date, Number, String, Math, JSON, AbortController,
     location: { hash: '#wifi' }, history: { replaceState() {} },
     performance: { now: () => 1000 }, cur: 'en',
+    localStorage: { getItem: () => null, setItem() {} }, navigator: {},
+    matchMedia: () => ({ matches: false, addEventListener() {} }),
     PRODUCT_ID: product, PRODUCT_CAPABILITIES: capabilities,
-    DEVICE_MODEL_DISP: displayName, FIRMWARE_VERSION: '1.2.3', UPSTREAM_VERSION: '0.99', WEBUI_SCHEMA: 1,
+    DEVICE_MODEL_DISP: displayName, FIRMWARE_VERSION: '1.2.3', UPSTREAM_VERSION: '0.99', WEBUI_SCHEMA: 2,
     setTimeout(fn, delay) { timers.push({ fn, delay }); return timers.length; },
     clearTimeout() {}, setInterval() {}, addEventListener() {}, confirm: () => true,
     t: key => key,
     fetch: async (url, options) => {
+      assert(new Set(['/product-manifest.json', '/api/system/info', '/api/led/brightness',
+        '/api/audio/channel', '/api/audio/dual', '/api/audio/sync', '/api/bt/status',
+        '/api/audio/volume_protection', '/api/display/sleep', '/api/display/title_mode',
+        '/api/bt/media_display', '/api/ota/update', '/api/device/name-follow', '/api/bt/devices?type=discovered', '/api/bt/devices?type=bonded']).has(url), `Unexpected API: ${url}`);
       requests.push({ url, options });
       let data = { success: true };
       if (url === '/product-manifest.json') data = {
         product_id: product, product_version: '1.2.3', upstream_version: '0.99',
-        webui_schema: 1, ...assetOverride,
+        webui_schema: 2, ...assetOverride,
       };
       if (url === '/api/system/info') data.info = {
         product_id: product, capabilities, device_name: 'My speaker',
         device_model_disp: displayName, firmware_version: '1.2.3', airplay_version: '0.99',
         free_heap: 100000, uptime_s: 120, reset_reason: 'poweron',
         dual_supported: product === 'generic',
+        network_access: { default_hostname: product + '-0001', configured_hostname: product + '-0001',
+          active_hostname: product + '-0001', restart_required: false, mdns_available: true, hostname_conflict: false },
       };
       if (url === '/api/audio/channel') Object.assign(data, { mode: 0, dsp: false });
       if (url === '/api/audio/sync') Object.assign(data, { offset_ms: -200 });
+      if (url === '/api/device/name-follow') Object.assign(data, { enabled: false, name: 'My speaker', connected: false, speaker_name: null, synced: false, advertised: true });
       if (url === '/api/bt/status') Object.assign(data, { enabled: true, online: false, settings: {} });
       if (url === '/api/audio/volume_protection') Object.assign(data, { percent: 70 });
       if (url === '/api/display/sleep') Object.assign(data, { standby: 60, playing: -1 });
@@ -83,6 +105,7 @@ async function verifyProduct(product, capabilities) {
     },
   });
   context.window = context;
+  vm.runInContext(fs.readFileSync(path.join(root, 'ui.js'), 'utf8'), context);
   for (const script of inlineScripts(html)) vm.runInContext(script, context);
   await context.onload();
   // The independently loaded module queues polling rather than monopolizing load.
@@ -94,6 +117,11 @@ async function verifyProduct(product, capabilities) {
   assert.equal(urls.some(u => dspOnly.test(u)), product === 'dspbox-pro');
   assert.equal(scripts.length, product === 'anyplay-cube' ? 1 : 0);
   assert.equal(elements.get('bt-card').hidden, product !== 'anyplay-cube');
+  assert.equal(elements.get('tab-bt').hidden, product !== 'anyplay-cube');
+  assert.equal(elements.get('cube-codec-card').hidden, product !== 'anyplay-cube');
+  assert.equal(elements.get('cube-volume-card').hidden, product !== 'anyplay-cube');
+  assert.equal(elements.get('name-follow-group').hidden, product !== 'anyplay-cube');
+  assert.equal(urls.includes('/api/device/name-follow'), product === 'anyplay-cube');
   assert.equal(elements.get('volume-protection-card').hidden, product !== 'dspbox-pro');
   assert.equal(elements.get('display-sleep-group').hidden, product !== 'dspbox-pro');
   assert.equal(elements.get('chan-group').style.display, product === 'dspbox-pro' ? 'none' : '');
@@ -105,7 +133,7 @@ async function verifyProduct(product, capabilities) {
   otaError = true;
   elements.get('fw-file').files = [{ name: 'wrong-product.bin' }];
   await context.startOTA();
-  assert(elements.get('ota-msg').textContent.includes('another product'));
+  assert.equal(elements.get('ota-msg').textContent, 'msg_ota_rejected');
   assert.equal(elements.get('ota-btn').disabled, false);
   if (product !== 'generic') {
     // App-only OTA retains compatible resources from an earlier release.
@@ -115,7 +143,7 @@ async function verifyProduct(product, capabilities) {
     assetOverride = { product_id: 'another-product' };
     assert.equal(await context.verifyProductAssets(), false);
     assert.equal(elements.get('assets-msg').hidden, false);
-    assetOverride = { webui_schema: 2 };
+    assetOverride = { webui_schema: 1 };
     assert.equal(await context.verifyProductAssets(), false);
     assetOverride = { webui_schema: undefined };
     assert.equal(await context.verifyProductAssets(), false);
@@ -128,7 +156,7 @@ async function verifyProduct(product, capabilities) {
 }
 
 (async () => {
-  await verifyProduct('anyplay-cube', { bt_transmitter: true, audio_sync: true });
+  await verifyProduct('anyplay-cube', { bt_transmitter: true, audio_sync: true, name_follow: true });
   await verifyProduct('dspbox-pro', { bp1048: true, display: true, volume_protection: true });
   await verifyProduct('generic', {});
   console.log('Product WebUI passed: capability isolation, upstream controls, identity, bilingual Bluetooth and rejected OTA.');

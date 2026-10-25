@@ -56,7 +56,7 @@ class ProductBuildTests(unittest.TestCase):
         metadata = json.loads((target / "www" / "product-manifest.json").read_text())
         self.assertEqual(metadata["product_id"], "dspbox-pro")
         self.assertEqual(metadata["product_version"], "0.7.8")
-        self.assertEqual(metadata["webui_schema"], 1)
+        self.assertEqual(metadata["webui_schema"], 2)
         self.assertTrue((source / "anyplay.js").exists())
 
     def test_staging_rejects_unrecognized_nonempty_directory(self):

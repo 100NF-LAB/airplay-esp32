@@ -9,12 +9,24 @@
 #include "rtsp_handlers.h"
 #include "wifi.h"
 #include "settings.h"
+#include "hostname.h"
 
 static const char *TAG = "mdns_airplay";
+static bool s_network_mdns_ready;
+static bool s_http_service_ready;
+#ifndef CONFIG_AIRPLAY_FORCE_V1
+static bool s_airplay_service_ready;
+#endif
+static bool s_raop_service_ready;
 
-// Longest single DNS label (RFC 1035). The mDNS component caps names at
-// MDNS_NAME_MAX_LEN, which is never smaller than this.
-#define MDNS_HOSTNAME_MAX_LEN 63
+static void instance_name_copy(char *out, size_t size, const char *source) {
+  size_t length = strlen(source), count = length < size - 1 ? length : size - 1;
+  while (count && count < length &&
+         (((const unsigned char *)source)[count] & 0xc0) == 0x80)
+    --count;
+  memcpy(out, source, count);
+  out[count] = 0;
+}
 
 // Feature flags are defined in rtsp_handlers.h (shared with /info handler)
 
@@ -45,20 +57,66 @@ static const char *TAG = "mdns_airplay";
 // AppleTV3,2 = Apple TV, AudioAccessory5,1 = HomePod mini (speaker)
 #define AIRPLAY_MODEL "AudioAccessory5,1"
 
+esp_err_t mdns_network_init(uint16_t http_port) {
+  if (!s_network_mdns_ready) {
+    const char *hostname = hostname_get_boot();
+    if (!hostname[0]) {
+      ESP_LOGE(TAG, "No valid hostname available for mDNS");
+      return ESP_ERR_INVALID_STATE;
+    }
+    esp_err_t err = mdns_init();
+    if (err != ESP_OK) {
+      ESP_LOGE(TAG, "Failed to initialize mDNS: %s", esp_err_to_name(err));
+      return err;
+    }
+    err = mdns_hostname_set(hostname);
+    if (err != ESP_OK) {
+      ESP_LOGE(TAG, "Failed to set mDNS hostname '%s': %s", hostname,
+               esp_err_to_name(err));
+      mdns_free();
+      return err;
+    }
+    s_network_mdns_ready = true;
+    ESP_LOGI(TAG, "mDNS hostname: %s.local", hostname);
+  }
+  if (!s_http_service_ready) {
+    char device_name[65];
+    settings_get_device_name(device_name, sizeof(device_name));
+    char instance[64];
+    instance_name_copy(instance, sizeof(instance), device_name);
+    mdns_txt_item_t http_txt[] = {{"path", "/"}, {"product", PRODUCT_ID}};
+    esp_err_t err =
+        mdns_service_add(instance, "_http", "_tcp", http_port, http_txt,
+                         sizeof(http_txt) / sizeof(http_txt[0]));
+    if (err != ESP_OK) {
+      ESP_LOGE(TAG, "Failed to add _http._tcp service: %s",
+               esp_err_to_name(err));
+      return err;
+    }
+    s_http_service_ready = true;
+  }
+  return ESP_OK;
+}
+
 void mdns_airplay_init(void) {
+  if (!s_network_mdns_ready) {
+    ESP_LOGE(TAG, "mDNS unavailable; cannot advertise AirPlay services");
+    return;
+  }
   char mac_str[18];
   char device_id[18];
   char features_str[32];
-  char service_name[80];
+  char service_name[64];
   char pk_str[65]; // 32 bytes = 64 hex chars + null
   char device_name[65];
-  char hostname[MDNS_HOSTNAME_MAX_LEN + 1];
 
-  // Get device name from settings. This is the user-facing name and stays
-  // UTF-8 for the service instance names below; only the hostname is
-  // restricted to ASCII.
+  // AirPlay's user-facing name stays UTF-8 and is independent of the stable
+  // network hostname used by the product label and DHCP.
   settings_get_device_name(device_name, sizeof(device_name));
-  settings_device_name_to_hostname(device_name, hostname, sizeof(hostname));
+#ifndef CONFIG_AIRPLAY_FORCE_V1
+  char instance[64];
+  instance_name_copy(instance, sizeof(instance), device_name);
+#endif
 
   // Get MAC address
   wifi_get_mac_str(mac_str, sizeof(mac_str));
@@ -77,22 +135,9 @@ void mdns_airplay_init(void) {
   // Create service name for RAOP: <mac>@<name>
   uint8_t mac[6];
   esp_read_mac(mac, ESP_MAC_WIFI_STA);
-  snprintf(service_name, sizeof(service_name), "%02X%02X%02X%02X%02X%02X@%s",
-           mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], device_name);
-
-  // Initialize mDNS
-  ESP_ERROR_CHECK(mdns_init());
-
-  // Set hostname. A bad name must not panic the device, so this is logged
-  // like the service registrations below rather than ESP_ERROR_CHECK'd.
-  esp_err_t err_host = mdns_hostname_set(hostname);
-  if (err_host != ESP_OK) {
-    ESP_LOGE(TAG, "Failed to set mDNS hostname '%s': %s", hostname,
-             esp_err_to_name(err_host));
-  } else {
-    ESP_LOGI(TAG, "mDNS hostname: %s.local (device name: %s)", hostname,
-             device_name);
-  }
+  snprintf(service_name, sizeof(service_name), "%02X%02X%02X%02X%02X%02X@",
+           mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+  instance_name_copy(service_name + 13, sizeof(service_name) - 13, device_name);
 
 #ifndef CONFIG_AIRPLAY_FORCE_V1
   // ========================================
@@ -112,11 +157,13 @@ void mdns_airplay_init(void) {
   };
 
   esp_err_t err =
-      mdns_service_add(device_name, "_airplay", "_tcp", 7000, airplay_txt,
+      mdns_service_add(instance, "_airplay", "_tcp", 7000, airplay_txt,
                        sizeof(airplay_txt) / sizeof(airplay_txt[0]));
   if (err != ESP_OK) {
     ESP_LOGE(TAG, "Failed to add _airplay._tcp service: %s",
              esp_err_to_name(err));
+  } else {
+    s_airplay_service_ready = true;
   }
 #endif
 
@@ -171,5 +218,35 @@ void mdns_airplay_init(void) {
   if (err_raop != ESP_OK) {
     ESP_LOGE(TAG, "Failed to add _raop._tcp service: %s",
              esp_err_to_name(err_raop));
+  } else {
+    s_raop_service_ready = true;
   }
+}
+
+esp_err_t mdns_airplay_update_name(const char *device_name) {
+  if (!device_name || !device_name[0])
+    return ESP_ERR_INVALID_ARG;
+  if (!s_network_mdns_ready || !s_raop_service_ready || !s_http_service_ready)
+    return ESP_ERR_INVALID_STATE;
+  /* A DNS-SD instance is one label. Reserve the RAOP MAC@ prefix and never
+   * split a UTF-8 code point when the saved friendly name is longer. */
+  char instance[64], raop[64];
+  instance_name_copy(instance, sizeof(instance), device_name);
+  uint8_t mac[6];
+  esp_err_t err = esp_read_mac(mac, ESP_MAC_WIFI_STA);
+  if (err != ESP_OK)
+    return err;
+  snprintf(raop, sizeof(raop), "%02X%02X%02X%02X%02X%02X@", mac[0], mac[1],
+           mac[2], mac[3], mac[4], mac[5]);
+  instance_name_copy(raop + 13, sizeof(raop) - 13, device_name);
+  err = mdns_service_instance_name_set("_raop", "_tcp", raop);
+#ifndef CONFIG_AIRPLAY_FORCE_V1
+  if (!s_airplay_service_ready)
+    return ESP_ERR_INVALID_STATE;
+  if (err == ESP_OK)
+    err = mdns_service_instance_name_set("_airplay", "_tcp", instance);
+#endif
+  if (err == ESP_OK)
+    err = mdns_service_instance_name_set("_http", "_tcp", instance);
+  return err;
 }

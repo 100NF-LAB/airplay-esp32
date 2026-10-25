@@ -7,6 +7,7 @@ import argparse
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
+import re
 from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -25,14 +26,53 @@ def main():
     metadata = {
         "product_id": args.product, "device_model": display.replace(" ", "_"),
         "device_model_disp": display, "firmware_version": version,
-        "airplay_version": upstream, "webui_schema": 1,
-        "capabilities": {"bt_transmitter": anyplay, "audio_sync": anyplay,
+        "airplay_version": upstream, "webui_schema": 2,
+        "capabilities": {"bt_transmitter": anyplay, "audio_sync": anyplay, "name_follow": anyplay,
                          "bp1048": dsp, "display": dsp, "volume_protection": dsp},
     }
     manifest = {"product_id": args.product, "product_version": version,
-                "upstream_version": upstream, "webui_schema": 1}
+                "upstream_version": upstream, "webui_schema": 2}
     bt_settings = {"codec": "sbc", "aac_bitrate": 256000, "volume_sync": True,
                    "auto_connect": True, "last_peer": "AA:BB:CC:00:11:22"}
+    default_hostname = args.product + "-0001"
+    state = {"device_name": display + " Preview", "language": "zh",
+             "configured_hostname": default_hostname, "active_hostname": default_hostname,
+             "mdns_available": True, "hostname_conflict": False,
+             "hostname_error": False, "wifi_ssid": "Preview WiFi", "manifest": {},
+             "name_follow": False, "name_follow_error": False,
+             "speaker_connected": True, "speaker_name": "Kitchen Speaker"}
+    values_by_route = {
+        "/api/led/brightness": {"brightness": 128},
+        "/api/audio/channel": {"mode": 0, "locked": dsp},
+        "/api/audio/sync": {"offset_ms": -200, "min_ms": -1000, "max_ms": 1000},
+        "/api/audio/volume_protection": {"percent": 70},
+        "/api/display/sleep": {"standby": 60, "playing": -1},
+        "/api/display/title_mode": {"mode": "model"},
+        "/api/bt/media_display": {"enabled": True},
+        "/api/audio/dual": {"devices": 1, "mode": 0, "biamp": False},
+        # Only the generic template fixture exposes an EQ backend.
+        "/api/eq": {"bands": 15, "gains": [0] * 15},
+        "/api/audio/sub": {"available": False},
+        "/api/audio/biamp": {"available": False},
+    }
+
+    def network_access():
+        return {"default_hostname": default_hostname,
+                "configured_hostname": state["configured_hostname"],
+                "active_hostname": state["active_hostname"],
+                "restart_required": state["configured_hostname"] != state.get("boot_hostname", default_hostname),
+                "mdns_available": state["mdns_available"],
+                "hostname_conflict": state["hostname_conflict"]}
+
+    def name_follow_status():
+        speaker = state["speaker_name"] if state["speaker_connected"] else None
+        if anyplay and state["name_follow"] and speaker and not state["name_follow_error"]:
+            state["device_name"] = speaker
+        return {"success": True, "enabled": state["name_follow"], "name": state["device_name"],
+                "speaker_name": speaker, "connected": state["speaker_connected"],
+                "synced": bool(speaker and state["device_name"] == speaker),
+                "advertised": True, "restart_required": False,
+                "sync_error": state["name_follow_error"]}
 
     class Handler(SimpleHTTPRequestHandler):
         def __init__(self, *handler_args, **kwargs):
@@ -45,11 +85,29 @@ def main():
             self.send_header("Content-Length", str(len(payload)))
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
-            self.wfile.write(payload)
+            try:
+                self.wfile.write(payload)
+            except (BrokenPipeError, ConnectionResetError):
+                pass  # Browser navigation may cancel an in-flight polling request.
+
+        def unavailable(self, route):
+            anyplay_only = ("/api/bt/status", "/api/bt/devices", "/api/bt/diagnostics",
+                            "/api/bt/action", "/api/bt/settings", "/api/bt/operation", "/api/audio/sync", "/api/device/name-follow")
+            dsp_only = ("/api/display/", "/api/bt/media_display", "/api/audio/volume_protection")
+            if args.product != "generic" and route in ("/eq", "/eq.html", "/api/eq", "/api/audio/sub", "/api/audio/biamp"):
+                self.send_body({"success": False, "error": "Unavailable on this product"}, status=404)
+                return True
+            if (not anyplay and route.startswith(anyplay_only)) or (not dsp and route.startswith(dsp_only)):
+                self.send_body({"success": False, "error": "Unavailable on this product"}, status=404)
+                return True
+            return False
 
         def do_GET(self):
             parsed = urlparse(self.path)
             route = parsed.path
+            if route == "/__test__/state":
+                self.send_body({**state, "network_access": network_access()})
+                return
             if route == "/brand.js":
                 self.send_body("window.PRODUCT=" + json.dumps(metadata) + ";" +
                     "window.PRODUCT_ID=PRODUCT.product_id;window.DEVICE_MODEL=PRODUCT.device_model;"
@@ -60,22 +118,30 @@ def main():
                     "window.PRODUCT_CAPABILITIES=PRODUCT.capabilities;", "application/javascript")
                 return
             if route == "/product-manifest.json":
-                self.send_body(manifest)
+                self.send_body({**manifest, **state["manifest"]})
                 return
             if route == "/api/system/info":
+                name_follow_status()
                 self.send_body({"success": True, "info": {**metadata,
-                    "device_name": display + " Preview", "free_heap": 123456,
+                    "device_name": state["device_name"], "free_heap": 123456,
                     "uptime_s": 3661, "reset_reason": "poweron",
                     "wifi_connected": True, "eth_connected": False,
-                    "wifi_ssid": "Preview WiFi", "wifi_rssi": -50, "wifi_channel": 6,
+                    "wifi_ssid": state["wifi_ssid"], "wifi_rssi": -50, "wifi_channel": 6,
                     "wifi_phy": "802.11n", "ip": "192.0.2.10", "mac": "02:00:00:00:00:01",
-                    "wifi_bssid": "02:00:00:00:00:02", "dual_supported": False}})
+                    "wifi_bssid": "02:00:00:00:00:02", "dual_supported": False,
+                    "eq_supported": args.product == "generic", "sub_supported": False,
+                    "network_access": network_access()}})
                 return
-            if not anyplay and route.startswith(("/api/bt/status", "/api/bt/devices", "/api/audio/sync")):
-                self.send_body({"error": "Unavailable on this product"}, status=404)
+            if self.unavailable(route):
                 return
-            if not dsp and route.startswith(("/api/display/", "/api/bt/media_display", "/api/audio/volume_protection")):
-                self.send_body({"error": "Unavailable on this product"}, status=404)
+            if route == "/api/device/name-follow":
+                self.send_body(name_follow_status())
+                return
+            if route == "/api/system/restart":
+                state["active_hostname"] = state["configured_hostname"]
+                state["boot_hostname"] = state["configured_hostname"]
+                state["hostname_conflict"] = False
+                self.send_body("Preview restart completed", "text/plain")
                 return
             if route == "/api/bt/status":
                 self.send_body({"enabled": True, "online": True, "ready": True, "boot": "preview",
@@ -98,31 +164,34 @@ def main():
                 self.send_body({"age_ms": 20, "data": {"audio_mtu": 869,
                     "encoder_bps": 325000, "input_overflows": 0, "sent_packets": 42}})
                 return
+            if route == "/api/system/language":
+                self.send_body({"success": True, "lang": state["language"]})
+                return
+            if route in values_by_route:
+                self.send_body({"success": True, **values_by_route[route]})
+                return
+            if route == "/api/bt/operation":
+                self.send_body({"success": True, "state": "done"})
+                return
+            if route == "/api/wifi/scan":
+                self.send_body({"success": True, "scanning": False,
+                                "networks": [{"ssid": state["wifi_ssid"], "rssi": -50}]})
+                return
+            if route == "/api/speedtest/ping":
+                self.send_body({"success": True})
+                return
             if route.startswith("/api/"):
-                data = {"success": True}
-                data.update({
-                    "/api/system/language": {"lang": "zh"},
-                    "/api/led/brightness": {"brightness": 128},
-                    "/api/audio/channel": {"mode": 0, "locked": dsp},
-                    "/api/audio/sync": {"offset_ms": -200, "min_ms": -1000, "max_ms": 1000},
-                    "/api/audio/volume_protection": {"percent": 70},
-                    "/api/display/sleep": {"standby": 60, "playing": -1},
-                    "/api/display/title_mode": {"mode": "model"},
-                    "/api/bt/media_display": {"enabled": True},
-                    "/api/bt/operation": {"state": "done"},
-                    "/api/wifi/scan": {"scanning": False, "networks": [
-                        {"ssid": "Preview WiFi", "rssi": -50}]},
-                }.get(route, {}))
-                self.send_body(data)
+                self.send_body({"success": False, "error": "Unknown preview API"}, status=404)
                 return
             if route in ("/eq", "/logs", "/speedtest"):
                 self.path = route + ".html"
             super().do_GET()
 
         def do_POST(self):
+            route = urlparse(self.path).path
             length = int(self.headers.get("Content-Length", "0"))
             body = self.rfile.read(length)
-            if self.path == "/api/ota/update":
+            if route == "/api/ota/update":
                 self.send_body("Preview only; firmware is never flashed", "text/plain", 400)
                 return
             try:
@@ -130,9 +199,59 @@ def main():
             except (UnicodeDecodeError, json.JSONDecodeError):
                 self.send_body({"error": "Invalid JSON"}, status=400)
                 return
-            asynchronous = self.path in ("/api/bt/action", "/api/bt/settings")
-            self.send_body({"success": True, **values, **({"operation_id": 1} if asynchronous else {})},
-                           status=202 if asynchronous else 200)
+            if not isinstance(values, dict):
+                self.send_body({"success": False, "error": "Invalid JSON object"}, status=400)
+                return
+            if route == "/__test__/state":
+                state.update(values)
+                name_follow_status()
+                self.send_body({"success": True})
+                return
+            if self.unavailable(route):
+                return
+            if route == "/api/device/name-follow":
+                if set(values) != {"enabled"} or not isinstance(values["enabled"], bool):
+                    self.send_body({"success": False, "error": "Invalid setting"}, status=400)
+                    return
+                if state["name_follow_error"]:
+                    self.send_body({"success": False, "error": "NVS write failed"}, status=500)
+                    return
+                state["name_follow"] = values["enabled"]
+                self.send_body(name_follow_status())
+                return
+            if route == "/api/device/hostname":
+                name = values.get("hostname")
+                reset = values.get("reset") is True
+                valid = isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,29}[A-Za-z0-9])?", name)
+                if (reset and "hostname" in values) or (not reset and (not valid or "reset" in values)):
+                    self.send_body({"success": False, "error": "Invalid hostname"}, status=400)
+                    return
+                if state["hostname_error"]:
+                    self.send_body({"success": False, "error": "NVS write failed"}, status=500)
+                    return
+                state["configured_hostname"] = default_hostname if reset else name.lower()
+                self.send_body({"success": True, "network_access": network_access()})
+                return
+            if route == "/api/device/name":
+                if state["name_follow"]:
+                    self.send_body({"success": False, "error": "Name follows speaker"}, status=409)
+                    return
+                state["device_name"] = values["name"]
+            elif route == "/api/system/language":
+                state["language"] = values["lang"]
+            elif route in values_by_route:
+                values_by_route[route].update(values)
+            elif route == "/api/wifi/config":
+                state["wifi_ssid"] = values.get("ssid", state["wifi_ssid"])
+            elif route in ("/api/bt/action", "/api/bt/settings"):
+                if route == "/api/bt/settings":
+                    bt_settings.update(values)
+                self.send_body({"success": True, "operation_id": 1}, status=202)
+                return
+            else:
+                self.send_body({"success": False, "error": "Unknown preview API"}, status=404)
+                return
+            self.send_body({"success": True, **values})
 
     server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
     print(f"{display} mock UI: http://127.0.0.1:{args.port} (Ctrl+C to stop)", flush=True)

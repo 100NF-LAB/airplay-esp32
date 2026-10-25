@@ -11,6 +11,10 @@ void product_set_local_mute(bool muted);
 void product_set_playing(bool playing);
 void product_track_update(const char *title, bool has_progress,
                           uint32_t position_ms, uint32_t duration_ms);
+/* NULL text fields are absent; an empty string explicitly clears a field. */
+void product_media_update(const char *title, const char *artist,
+                          const char *album, bool has_progress,
+                          uint32_t position_ms, uint32_t duration_ms);
 void product_track_reset(void);
 void product_output_progress(uint32_t sample_rate, uint8_t slot_bits);
 int32_t product_output_gain_q15(int32_t normal_q15);

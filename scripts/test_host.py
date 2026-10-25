@@ -74,6 +74,13 @@ def main() -> int:
             ("test_bt_uart", [ROOT / "tests/bt_uart_host", *common, cjson],
              [ROOT / "main/products/anyplay_cube/uart_frame.c", cjson / "cJSON.c"], []),
             ("test_runtime_volume_protection", common, [], []),
+            ("test_name_follow", [ROOT / "tests/name_follow_host", ROOT / "tests/hostname_api_host",
+                                  ROOT / "tests/bt_uart_host", *common, ROOT / "main/network", cjson],
+             [cjson / "cJSON.c"], []),
+            ("test_rtsp_metadata", [ROOT / "main/rtsp", ROOT / "main/plist"], [], []),
+            ("test_hostname", [ROOT / "tests/hostname_host", ROOT / "main/network"], [], []),
+            ("test_hostname_api", [ROOT / "tests/hostname_api_host", ROOT / "tests/hostname_host",
+                                   ROOT / "main/network", cjson], [cjson / "cJSON.c"], []),
             ("test_ota", [ROOT / "tests/ota_host", ROOT / "main/network"], [],
              ["-DCONFIG_PRODUCT_ANYPLAY_CUBE=1"]),
         ]

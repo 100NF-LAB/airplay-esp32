@@ -2,6 +2,7 @@
 <meta charset='UTF-8'>
 <meta name='viewport' content='width=device-width,initial-scale=1'>
 <title>AirPlay Receiver</title>
+<script src='/ui.js'></script>
 <link rel='stylesheet' href='/theme.css'>
 <script src='/brand.js'></script><script src='/lang.js'></script>
 <script>
@@ -25,22 +26,28 @@
   window.__setFwSubtitle = paintFw;
 })();
 </script>
-</head><body>
-<div class='wrap'>
-<div class='lang-bar'><select id='lang-select' onchange='setLang(this.value)' class='lang-switch'><option value='zh'>中文</option><option value='en'>English</option></select></div>
-<div class='header'><h1 id='app-title'></h1><p id='app-subtitle'></p></div>
-<div id='assets-msg' class='msg err' role='alert' hidden></div>
-
-<nav class='tabs' role='tablist'>
-<button type='button' class='tab active' data-tab='wifi' data-i18n='tab_wifi'>WiFi</button>
-<button type='button' class='tab' data-tab='bt' data-i18n='tab_bt'>Bluetooth</button>
-<button type='button' class='tab' data-tab='general' data-i18n='tab_general'>General</button>
-<button type='button' class='tab' data-tab='system' data-i18n='tab_system'>System</button>
+</head><body class='dashboard'>
+<div class='wrap app-shell'>
+<aside class='shell-sidebar'>
+<div class='brand-block'><div class='brand-logo' aria-hidden='true'><svg viewBox='0 0 24 24'><rect x='4' y='4' width='16' height='16' rx='4'/><path d='m9 8 7 4-7 4z'/></svg></div><div class='brand-copy'><h1 class='brand-name' id='app-title'></h1><p class='brand-version' id='app-subtitle'></p></div></div>
+<nav class='tabs main-nav' role='tablist' aria-label='Device settings'>
+<button type='button' id='tab-wifi' role='tab' aria-controls='panel-wifi' aria-selected='true' class='tab active' data-tab='wifi'><svg viewBox='0 0 24 24' aria-hidden='true'><path d='M3 9a15 15 0 0 1 18 0M6 13a10 10 0 0 1 12 0M9 17a5 5 0 0 1 6 0'/><circle cx='12' cy='20' r='.8'/></svg><span data-i18n='tab_wifi'>Network</span></button>
+<button type='button' id='tab-bt' hidden role='tab' aria-controls='panel-bt' aria-selected='false' tabindex='-1' class='tab' data-tab='bt'><svg viewBox='0 0 24 24' aria-hidden='true'><path d='m7 7 10 10-5 4V3l5 4L7 17'/></svg><span data-i18n='tab_bt'>Bluetooth</span></button>
+<button type='button' id='tab-audio' role='tab' aria-controls='panel-audio' aria-selected='false' tabindex='-1' class='tab' data-tab='audio'><svg viewBox='0 0 24 24' aria-hidden='true'><path d='M4 10v4m4-8v12m4-15v18m4-15v12m4-8v4'/></svg><span data-i18n='tab_audio'>Audio</span></button>
+<button type='button' id='tab-general' role='tab' aria-controls='panel-general' aria-selected='false' tabindex='-1' class='tab' data-tab='general'><svg viewBox='0 0 24 24' aria-hidden='true'><path d='M5 3v18M12 3v18M19 3v18'/><path class='icon-knob' d='M3 7h4v4H3zM10 14h4v4h-4zM17 6h4v4h-4z'/></svg><span data-i18n='tab_general'>General</span></button>
+<button type='button' id='tab-system' role='tab' aria-controls='panel-system' aria-selected='false' tabindex='-1' class='tab' data-tab='system'><svg viewBox='0 0 24 24' aria-hidden='true'><rect x='4' y='4' width='16' height='12' rx='2'/><path d='M9 20h6M12 16v4m-4-11 2 2-2 2m5 0h3'/></svg><span data-i18n='tab_system'>System</span></button>
 </nav>
-
+<div class='preferences shell-preferences'>
+<label class='preference'><span data-i18n='theme_label'>Appearance</span><select id='theme-select' data-theme-select disabled onchange='setTheme(this.value)' class='lang-switch'><option value='system' data-i18n='theme_system'>System</option><option value='light' data-i18n='theme_light'>Light</option><option value='dark' data-i18n='theme_dark'>Dark</option></select></label>
+<label class='preference'><span data-i18n='language_label'>Language</span><select id='lang-select' onchange='setLang(this.value)' class='lang-switch'><option value='zh'>中文</option><option value='en'>English</option></select></label>
+</div>
+</aside>
+<div id='assets-msg' class='msg err' role='alert' hidden></div>
+<div class='page-heading'><h2 id='page-title' data-i18n='tab_wifi'>Network</h2></div>
 <!-- ===== WiFi ===== -->
-<div id='panel-wifi' class='tab-panel active' role='tabpanel'>
+<div id='panel-wifi' class='tab-panel active' role='tabpanel' aria-labelledby='tab-wifi' tabindex='0'>
 <div id='status-bar' class='status-bar' data-i18n='status_loading'>Loading...</div>
+
 <div class='card'>
 <h2 data-i18n='card_wifi_status'>Connection</h2>
 <div class='info-grid'>
@@ -54,7 +61,7 @@
 </div>
 <div class='card'>
 <h2 data-i18n='card_wifi'>WiFi Network</h2>
-<button class='btn btn-secondary' onclick='scanWiFi()' data-i18n='btn_scan'>Scan Networks</button>
+<button class='btn btn-secondary' id='wifi-scan' onclick='scanWiFi()' data-i18n='btn_scan'>Scan Networks</button>
 <div id='wifi-list' class='wifi-list'></div>
 <div class='form-group'><label class='label' data-i18n='lbl_ssid'>Network Name (SSID)</label><input type='text' class='input' id='wifi-ssid' data-i18n-placeholder='ph_ssid' placeholder='Enter or select network'></div>
 <div class='form-group'><label class='label' data-i18n='lbl_password'>Password</label><input type='password' class='input' id='wifi-pass' data-i18n-placeholder='ph_password' placeholder='Enter password'></div>
@@ -109,21 +116,21 @@
 </div>
 
 <!-- ===== Bluetooth ===== -->
-<div id='panel-bt' class='tab-panel' role='tabpanel'>
-<div class='card' id='bt-card' hidden><h2><span data-i18n='anyplay_0'>Bluetooth output</span></h2>
+<div id='panel-bt' class='tab-panel' role='tabpanel' aria-labelledby='tab-bt' tabindex='0'><div class='card' id='bt-card' hidden><div id='bt-msg' role='status' aria-live='polite'></div><div class='bt-layout'><section class='bt-section bt-overview setting-section'><h3 data-i18n='bt_section_status'>Connection & volume</h3>
 <div id='bt-notice' class='bt-note' role='status'><span data-i18n='anyplay_1'>Reading sender status...</span></div>
 <div class='info-grid' id='bt-status-grid'>
 <div class='info-item'><label><span data-i18n='anyplay_2'>UART sender</span></label><span id='bt-online'>-</span></div>
 <div class='info-item'><label><span data-i18n='anyplay_3'>Bluetooth / media</span></label><span id='bt-state'>-</span></div>
 <div class='info-item' style='grid-column:1/-1'><label><span data-i18n='anyplay_4'>Current speaker</span></label><span id='bt-peer'>-</span></div>
-<div class='info-item'><label><span data-i18n='anyplay_5'>Negotiated codec / bitrate</span></label><span id='bt-codec-status'>-</span></div>
-<div class='info-item'><label><span data-i18n='anyplay_6'>MTU / sample rate</span></label><span id='bt-link-status'>-</span></div>
-<div class='info-item'><label><span data-i18n='anyplay_7'>AirPlay / target volume</span></label><span id='bt-volume-target'>-</span></div>
-<div class='info-item'><label><span data-i18n='anyplay_8'>Actual speaker volume</span></label><span id='bt-volume-actual'>-</span></div>
-<div class='info-item' style='grid-column:1/-1'><label><span data-i18n='anyplay_9'>Volume path / fallback reason</span></label><span id='bt-volume-mode'>-</span></div>
+
+
+
+
+
 </div>
-<label class='bt-toggle'><input type='checkbox' id='bt-auto-connect' onchange='btSaveToggle("auto_connect",this)'><span data-i18n='anyplay_10'>Automatically connect to the last used speaker</span></label>
-<label class='bt-toggle'><input type='checkbox' id='bt-volume-sync' onchange='btSaveToggle("volume_sync",this)'><span data-i18n='anyplay_11'>Sync AirPlay volume to the speaker (digital fallback if unsupported)</span></label>
+<label class='bt-toggle'><input type='checkbox' id='bt-auto-connect' onchange='btMarkToggleDirty("auto_connect")'><span data-i18n='anyplay_10'>Automatically connect to the last used speaker</span></label>
+
+<button class='btn btn-primary' id='bt-connection-save' onclick='btSaveToggle("auto_connect",document.getElementById("bt-auto-connect"))' data-i18n='bt_save_connection'>Save connection settings</button><div id='bt-connection-msg' role='status'></div></section><section class='bt-section bt-devices'><h3 data-i18n='bt_section_devices'>Speakers & pairing</h3>
 <p class='bt-note'><span data-i18n='anyplay_12'>Scan and select a speaker. Connecting starts pairing when needed. Pausing keeps Bluetooth connected; manual disconnect disables automatic reconnection until restart. Speaker buttons only update the actual volume display.</span></p>
 <div class='bt-actions'>
 <button class='btn btn-primary' data-bt-online onclick='btAction("bt.scan.start",{duration_units:8})'><span data-i18n='anyplay_13'>Scan devices</span></button>
@@ -141,77 +148,12 @@
 </div>
 <strong style='font-size:13px'><span data-i18n='anyplay_19'>Discovered devices</span></strong><p id='bt-discovered-age' class='bt-note'></p><div id='bt-discovered' class='bt-list'></div>
 <strong style='font-size:13px'><span data-i18n='anyplay_20'>Bonded devices</span></strong><p id='bt-bonded-age' class='bt-note'></p><div id='bt-bonded' class='bt-list'></div>
-<div class='form-group'><label for='bt-codec'><span data-i18n='anyplay_21'>Output codec</span></label><select id='bt-codec' onchange='btMarkSettingsDirty()'><option value='sbc'>SBC</option><option value='aac'>AAC-LC</option><option value='auto'>Auto</option></select></div>
-<div class='form-group'><label for='bt-aac-bitrate'><span data-i18n='anyplay_22'>AAC target bitrate (kbps)</span></label><input type='number' id='bt-aac-bitrate' min='64' max='256' step='1' value='256' oninput='btMarkSettingsDirty()'></div>
-<button class='btn btn-secondary' id='bt-save-codec' onclick='btSaveCodec()'><span data-i18n='anyplay_23'>Save codec and bitrate</span></button>
-<p class='bt-note'><span data-i18n='anyplay_24'>The speaker may reject the target bitrate. Changing codec may pause media and reconnect, then follow AirPlay. AAC maximum is 256 kbps.</span></p>
-<div class='bt-actions'>
-<button class='btn btn-secondary' data-bt-online onclick='btAction("stream.start")'><span data-i18n='anyplay_25'>Start media</span></button>
-<button class='btn btn-secondary' data-bt-online onclick='btAction("stream.stop")'><span data-i18n='anyplay_26'>Pause media</span></button>
-<button class='btn btn-secondary' data-bt-online onclick='btAction("retry")'><span data-i18n='anyplay_27'>Retry / resume automatic playback</span></button>
-</div>
-<div id='bt-msg' role='status' aria-live='polite'></div>
-<details id='bt-diagnostics' ontoggle='if(this.open)btRequestPoll()'><summary><span data-i18n='anyplay_28'>Diagnostics</span></summary>
-<p id='bt-diag-meta' class='bt-note'></p>
-<p id='bt-track-progress' class='bt-note'></p>
-<label for='bt-diag-section' class='bt-note'><span data-i18n='anyplay_29'>Parameter group</span></label>
-<select id='bt-diag-section' onchange='btRequestPoll()'>
-<option value='link' data-i18n='anyplay_30'>Negotiation / bitrate / MTU / RSSI deviation</option><option value='sbc' data-i18n='anyplay_31'>SBC encoder parameters</option>
-<option value='audio.input' data-i18n='anyplay_32'>I2S input / overflow</option><option value='audio.encoder' data-i18n='anyplay_33'>Encoder / timing / errors</option>
-<option value='audio.packet' data-i18n='anyplay_34'>Packet size / sending / application drops</option><option value='transport.queue' data-i18n='anyplay_35'>Send queue / stack drops</option>
-<option value='transport.timing' data-i18n='anyplay_36'>Congestion / send interval</option><option value='system' data-i18n='anyplay_37'>Sender memory / errors</option>
-<option value='uart' data-i18n='anyplay_38'>UART frames / CRC / retries</option><option value='summary' data-i18n='anyplay_39'>Sender summary</option>
-</select><p id='bt-diag-age' class='bt-note'></p>
-<p class='bt-note'><span data-i18n='anyplay_40'>Connection RSSI is a deviation from the ideal range, not scan RSSI in dBm. MTU is a negotiated limit, not a signal-strength measure. Sent counters do not prove speaker playback.</span></p>
-<table class='bt-table'><tbody id='bt-diag-table'></tbody></table>
-<details><summary><span data-i18n='anyplay_41'>Raw data</span></summary><pre id='bt-diag-raw'></pre></details>
-</details></div>
-<div class='card' id='bt-body' style='display:none'>
-<h2 data-i18n='card_bluetooth'>Bluetooth</h2>
-<div class='form-group'><label class='chk'><input type='checkbox' id='bt-media-display' onchange='saveBtMediaDisplay()'>
-<span data-i18n='lbl_bt_media_display'>Show media info on screen (experimental)</span></label>
-<p class='hint' data-i18n='hint_bt_media_display'>When off, Bluetooth stays on standby, does not fetch track metadata, and uses the standby sleep timeout.</p></div>
-<div id='bt-media-msg'></div>
-</div>
-<div class='card' id='bt-empty'>
-<h2 data-i18n='card_bluetooth'>Bluetooth</h2>
-<p class='empty-hint' data-i18n='bt_unavailable'>Bluetooth SoC control is not available on this build.</p>
-</div>
-</div>
+</section></div></div></div>
 
 <!-- ===== General ===== -->
-<div id='panel-general' class='tab-panel' role='tabpanel'>
-<div class='card'>
-<h2 data-i18n='card_settings'>Device Settings</h2>
-<div class='form-group'><label class='label' data-i18n='lbl_device_name'>AirPlay Device Name</label><input type='text' class='input' id='dev-name' data-i18n-placeholder='ph_device_name' placeholder='My Speaker'></div>
-<button class='btn btn-primary' onclick='saveName()' data-i18n='btn_save_name'>Save Name</button>
-<div id='name-msg'></div>
-<div class='form-group' style='margin-top:18px'><label class='label' for='led-brightness' data-i18n='lbl_led_brightness'>LED Brightness</label>
-<div class='slider-row'><input type='range' id='led-brightness' min='0' max='255' value='128' oninput='document.getElementById("led-pct").textContent=Math.round(this.value/255*100)+"%"'>
-<span id='led-pct'>50%</span></div></div>
-<button class='btn btn-secondary' onclick='saveBrightness()' data-i18n='btn_save_brightness'>Save Brightness</button>
-<div id='brightness-msg'></div>
-</div>
-<div class='card' id='volume-protection-card' hidden>
-<h2 data-i18n='card_volume'>Volume</h2>
-<div class='form-group'><label class='label' for='vol-protect' data-i18n='lbl_vol_protect'>Volume Protection</label>
-<div class='slider-row'><input type='range' id='vol-protect' min='1' max='100' value='100' oninput='document.getElementById("vol-protect-pct").textContent=this.value+"%"'>
-<span id='vol-protect-pct'>100%</span></div>
-<p class='hint' data-i18n='hint_vol_protect'>When switching input modes, volume above this level is capped to avoid sudden loud playback.</p></div>
-<button class='btn btn-secondary' onclick='saveVolProtect()' data-i18n='btn_save_vol_protect'>Save Volume Protection</button>
-<div id='vol-protect-msg'></div>
-</div>
-<div class='card' id='audio-settings-card'>
-<h2 data-i18n='card_settings_more'>Display Settings</h2>
-<div id='audio-sync-group' hidden>
-<div class='form-group' style='margin-top:18px'><label for='audio-sync-offset'><span data-i18n='audio_sync_label'>Audio Sync Offset (ms)</span></label>
-<input type='number' id='audio-sync-offset' min='-1000' max='1000' step='1' value='0' aria-describedby='audio-sync-help'>
-<p id='audio-sync-help' style='color:#aaa;font-size:13px;line-height:1.5;margin-top:8px'><span data-i18n='audio_sync_help'>Positive values play later; negative values play earlier. Use -200 to compensate for 200 ms of external speaker delay. Applies immediately and survives restarts.</span></p></div>
-<button class='btn btn-secondary' id='audio-sync-save' onclick='saveAudioSync()'><span data-i18n='audio_sync_save'>Save Sync Offset</span></button>
-<button class='btn btn-secondary' id='audio-sync-reset' onclick='resetAudioSync()'><span data-i18n='audio_sync_reset'>Reset to 0</span></button>
-<div id='audio-sync-msg' role='status'></div>
-</div>
-<div id='chan-group' style='display:none'>
+<div id='panel-audio' class='tab-panel' role='tabpanel' aria-labelledby='tab-audio' tabindex='0'>
+<section class='card' id='audio-output-card'><h2 data-i18n='card_audio_output'>Audio output</h2>
+<div class='setting-section' id='chan-group' style='display:none'>
 <div class='form-group'><label class='label' id='chan-label' for='chan-mode' data-i18n='lbl_channel'>Output Channel</label>
 <select class='select' id='chan-mode'>
 <option value='0' selected data-i18n='chan_stereo'>Stereo</option>
@@ -220,19 +162,69 @@
 <option value='3' data-i18n='chan_mono'>Mono (L+R)</option>
 </select></div>
 <button class='btn btn-secondary' onclick='saveChannel()' data-i18n='btn_apply'>Apply</button>
-<div id='chan-msg'></div></div>
-<div id='dual-group' style='display:none;margin-top:18px'>
+<div id='chan-msg'></div></div><div class='setting-section' id='dual-group' style='display:none;margin-top:18px'>
 <div class='form-group'><label class='label' for='dual-mode' data-i18n='lbl_dual'>DAC Configuration</label>
-<select class='select' id='dual-mode' onchange='saveDual()'>
+<select class='select' id='dual-mode' >
 <option value='0' data-i18n='dual_21'>2.1 (Satellites / Sub)</option>
 <option value='1' data-i18n='dual_biamp'>Bi-Amp</option>
 </select></div>
-<div id='dual-msg'></div></div>
-<div id='eq-link' style='display:none;margin-top:18px'>
+<button class='btn btn-secondary' onclick='saveDual()' data-i18n='btn_apply'>Save</button><div id='dual-msg'></div></div><div id='eq-link' style='display:none;margin-top:18px'>
 <a href='/eq' class='btn btn-secondary' data-i18n='btn_eq_settings'>EQ Settings</a></div>
-<div id='display-sleep-group' hidden>
+</section>
+<section class='card setting-section' id='cube-volume-card' hidden><h2 data-i18n='card_volume_sync'>Volume sync</h2>
+<label class='bt-toggle'><input type='checkbox' id='bt-volume-sync' onchange='btMarkToggleDirty("volume_sync")'><span data-i18n='anyplay_11'>Sync AirPlay volume to the speaker (digital fallback if unsupported)</span></label><p class='hint' data-i18n='bt_volume_sync_help'>Follow AirPlay volume changes on the speaker.</p><div class='info-grid'><div class='info-item'><label><span data-i18n='anyplay_8'>Actual speaker volume</span></label><span id='bt-volume-actual'>-</span></div></div><button class='btn btn-primary' id='bt-volume-sync-save' onclick='btSaveToggle("volume_sync",document.getElementById("bt-volume-sync"))' data-i18n='bt_save_volume_sync'>Save volume sync</button><div id='bt-volume-sync-msg' role='status'></div>
+</section>
+<div class='card setting-section' id='audio-sync-group' hidden><h2 data-i18n='card_audio_timing'>Playback timing</h2>
+<div class='form-group' style='margin-top:18px'><label for='audio-sync-offset'><span data-i18n='audio_sync_label'>Audio Sync Offset (ms)</span></label>
+<input type='number' id='audio-sync-offset' min='-1000' max='1000' step='1' value='0' aria-describedby='audio-sync-help'>
+<p id='audio-sync-help' class='hint'><span data-i18n='audio_sync_help'>Positive values play later; negative values play earlier. </span></p></div>
+<button class='btn btn-secondary' id='audio-sync-save' onclick='saveAudioSync()'><span data-i18n='audio_sync_save'>Save Sync Offset</span></button>
+<button class='btn btn-secondary' id='audio-sync-reset' onclick='resetAudioSync()'><span data-i18n='audio_sync_reset'>Reset to 0</span></button>
+<div id='audio-sync-msg' role='status'></div>
+</div><section class='card setting-section' id='cube-codec-card' hidden><h2 data-i18n='card_audio_codec'>Bluetooth audio</h2>
+<div class='info-grid'><div class='info-item'><label><span data-i18n='anyplay_5'>Negotiated codec / bitrate</span></label><span id='bt-codec-status'>-</span></div></div><div class='form-group'><label for='bt-codec'><span data-i18n='anyplay_21'>Output codec</span></label><select id='bt-codec' onchange='btMarkSettingsDirty()'><option value='sbc'>SBC</option><option value='aac'>AAC-LC</option><option value='auto'>Auto</option></select></div>
+<div class='form-group'><label for='bt-aac-bitrate'><span data-i18n='anyplay_22'>AAC target bitrate (kbps)</span></label><input type='number' id='bt-aac-bitrate' min='64' max='256' step='1' value='256' oninput='btMarkSettingsDirty()'></div>
+<button class='btn btn-secondary' id='bt-save-codec' onclick='btSaveCodec()'><span data-i18n='anyplay_23'>Save codec and bitrate</span></button>
+<p class='bt-note'><span data-i18n='anyplay_24'>The speaker may reject the target bitrate. Changing codec may pause media and reconnect, then follow AirPlay. AAC maximum is 256 kbps.</span></p>
+
+<div id='bt-codec-msg' role='status'></div>
+</section><div class='card setting-section' id='volume-protection-card' hidden>
+<h2 data-i18n='card_volume'>Volume</h2>
+<div class='form-group'><label class='label' for='vol-protect' data-i18n='lbl_vol_protect'>Volume Protection</label>
+<div class='slider-row'><input type='range' id='vol-protect' min='1' max='100' value='100' oninput='document.getElementById("vol-protect-pct").textContent=this.value+"%"'>
+<span id='vol-protect-pct'>100%</span></div>
+<p class='hint' data-i18n='hint_vol_protect'>When switching input modes, volume above this level is capped to avoid sudden loud playback.</p></div>
+<button class='btn btn-secondary' onclick='saveVolProtect()' data-i18n='btn_save_vol_protect'>Save Volume Protection</button>
+<div id='vol-protect-msg'></div>
+</div>
+</div>
+<div id='panel-general' class='tab-panel' role='tabpanel' aria-labelledby='tab-general' tabindex='0'>
+<section class='card' id='device-name-card'><h2 data-i18n='card_settings'>Device name</h2>
+<div class='setting-section' id='manual-name-section'><div class='form-group'><label class='label' for='dev-name' data-i18n='lbl_device_name'>AirPlay name</label><input type='text' class='input' id='dev-name' data-i18n-placeholder='ph_device_name' placeholder='My Speaker'></div><button class='btn btn-primary' id='name-save' onclick='saveName()' data-i18n='btn_save_name'>Save name</button><div id='name-msg'></div></div>
+<div class='setting-section name-follow-setting' id='name-follow-group' hidden>
+<label class='bt-toggle'><input type='checkbox' id='name-follow-enabled' onchange='refreshNameFollowControls()' disabled><span data-i18n='name_follow_label'>Use the Bluetooth speaker name as the device name</span></label>
+<p class='hint' data-i18n='name_follow_help'>Updates the AirPlay name when a speaker connects.</p>
+<button class='btn btn-secondary' id='name-follow-save' onclick='saveNameFollow()' disabled data-i18n='btn_save'>Save</button>
+<p id='name-follow-status' class='hint' role='status' hidden></p><div id='name-follow-msg' role='status'></div>
+</div>
+</section>
+<section class='card local-access-card setting-section' id='hostname-card'>
+<h2 data-i18n='address_title'>Local access</h2>
+<div class='form-group'><label class='label' for='hostname-input' data-i18n='hostname_label'>Hostname</label><div class='hostname-field'><input id='hostname-input' type='text' autocapitalize='none' autocomplete='off' spellcheck='false' aria-describedby='hostname-rules' oninput='updateHostnameInput()' disabled><span>.local</span></div><p class='hint' id='hostname-rules' data-i18n='hostname_rules' hidden>Use 1–31 letters, numbers or hyphens. Start and end with a letter or number.</p></div>
+<div class='actions'><button type='button' class='btn btn-primary' id='hostname-save' onclick='saveHostname(false)' disabled data-i18n='hostname_save'>Save hostname</button><button type='button' class='btn btn-secondary' id='hostname-reset' onclick='saveHostname(true)' disabled data-i18n='hostname_reset'>Restore default</button></div>
+<div id='hostname-msg' role='status' aria-live='polite'></div>
+<p id='hostname-conflict' class='msg err' hidden></p>
+<p id='hostname-unavailable' class='msg info' hidden data-i18n='hostname_unavailable'>Local address unavailable. Use the device IP address.</p>
+<div id='hostname-pending' class='pending-change' hidden><strong data-i18n='hostname_saved_restart'>Saved. Restart to apply.</strong><button type='button' class='btn btn-secondary' onclick='restart()' data-i18n='btn_restart_now'>Restart now</button></div>
+</section><section class='card setting-section' id='indicator-card'><h2 data-i18n='card_indicator'>Indicator</h2>
+<div class='form-group' style='margin-top:18px'><label class='label' for='led-brightness' data-i18n='lbl_led_brightness'>LED Brightness</label>
+<div class='slider-row'><input type='range' id='led-brightness' min='0' max='255' value='128' oninput='document.getElementById("led-pct").textContent=Math.round(this.value/255*100)+"%"'>
+<span id='led-pct'>50%</span></div></div><button class='btn btn-primary' onclick='saveBrightness()' data-i18n='btn_save_brightness'>Save brightness</button><div id='brightness-msg'></div>
+</section>
+<section class='card' id='screen-card' hidden><h2 data-i18n='card_screen'>Screen</h2>
+<div id='display-sleep-group' hidden><div class='setting-section'>
 <div class='form-group'><label class='label' for='display-sleep-standby' data-i18n='lbl_display_sleep_standby'>Standby Sleep</label>
-<select class='select' id='display-sleep-standby' onchange='saveDisplaySleep()'>
+<select class='select' id='display-sleep-standby' >
 <option value='-1' data-i18n='sleep_never'>Never</option>
 <option value='0' data-i18n='sleep_0s'>0s</option>
 <option value='5' data-i18n='sleep_5s'>5s</option>
@@ -246,7 +238,7 @@
 <option value='3600' data-i18n='sleep_1h'>1h</option>
 </select></div>
 <div class='form-group' style='margin-top:12px'><label class='label' for='display-sleep-playing' data-i18n='lbl_display_sleep_playing'>Playing Sleep</label>
-<select class='select' id='display-sleep-playing' onchange='saveDisplaySleep()'>
+<select class='select' id='display-sleep-playing' >
 <option value='-1' data-i18n='sleep_never'>Never</option>
 <option value='0' data-i18n='sleep_0s'>0s</option>
 <option value='5' data-i18n='sleep_5s'>5s</option>
@@ -259,18 +251,44 @@
 <option value='1800' data-i18n='sleep_30min'>30min</option>
 <option value='3600' data-i18n='sleep_1h'>1h</option>
 </select></div>
-<div id='display-sleep-msg'></div>
-<div class='form-group' style='margin-top:12px'><label class='label' for='display-title' data-i18n='lbl_display_title'>Standby Title</label>
-<select class='select' id='display-title' onchange='saveDisplayTitle()'>
+<button class='btn btn-primary' onclick='saveDisplaySleep()' data-i18n='btn_save_screen'>Save screen timing</button><div id='display-sleep-msg'></div>
+</div><div class='setting-section'><div class='form-group' style='margin-top:12px'><label class='label' for='display-title' data-i18n='lbl_display_title'>Standby Title</label>
+<select class='select' id='display-title' >
 <option value='model' data-i18n='title_model'>Product model</option>
 <option value='device' data-i18n='title_device'>Device name</option>
 </select></div>
-<div id='display-title-msg'></div></div>
-</div>
+<button class='btn btn-primary' onclick='saveDisplayTitle()' data-i18n='btn_save_title'>Save title</button><div id='display-title-msg'></div></div></div><details class='setting-section' id='bt-body' style='display:none'>
+<summary data-i18n='screen_advanced'>Advanced screen settings</summary>
+<div class='form-group'><label class='chk'><input type='checkbox' id='bt-media-display' >
+<span data-i18n='lbl_bt_media_display'>Show media info on screen (experimental)</span></label>
+<p class='hint' data-i18n='hint_bt_media_display'>When off, Bluetooth stays on standby, does not fetch track metadata, and uses the standby sleep timeout.</p></div>
+<button class='btn btn-secondary' onclick='saveBtMediaDisplay()' data-i18n='btn_save'>Save</button><div id='bt-media-msg'></div>
+</details>
+</section>
+
 </div>
 
 <!-- ===== System ===== -->
-<div id='panel-system' class='tab-panel' role='tabpanel'>
+<div id='panel-system' class='tab-panel' role='tabpanel' aria-labelledby='tab-system' tabindex='0'>
+<div class='card' id='cube-diagnostics-card' hidden><details id='bt-diagnostics' ontoggle='if(this.open)btRequestPoll()'><summary><span data-i18n='anyplay_28'>Diagnostics</span></summary>
+<div class='info-grid'><div class='info-item'><label><span data-i18n='anyplay_6'>MTU / sample rate</span></label><span id='bt-link-status'>-</span></div><div class='info-item'><label><span data-i18n='anyplay_7'>AirPlay / target volume</span></label><span id='bt-volume-target'>-</span></div><div class='info-item' style='grid-column:1/-1'><label><span data-i18n='anyplay_9'>Volume path / fallback reason</span></label><span id='bt-volume-mode'>-</span></div></div><div class='bt-actions'>
+<button class='btn btn-secondary' data-bt-online onclick='btAction("stream.start")'><span data-i18n='anyplay_25'>Start media</span></button>
+<button class='btn btn-secondary' data-bt-online onclick='btAction("stream.stop")'><span data-i18n='anyplay_26'>Pause media</span></button>
+<button class='btn btn-secondary' data-bt-online onclick='btAction("retry")'><span data-i18n='anyplay_27'>Retry / resume automatic playback</span></button>
+</div><p id='bt-diag-meta' class='bt-note'></p>
+<p id='bt-track-progress' class='bt-note'></p>
+<label for='bt-diag-section' class='bt-note'><span data-i18n='anyplay_29'>Parameter group</span></label>
+<select id='bt-diag-section' onchange='btRequestPoll()'>
+<option value='link' data-i18n='anyplay_30'>Negotiation / bitrate / MTU / RSSI deviation</option><option value='sbc' data-i18n='anyplay_31'>SBC encoder parameters</option>
+<option value='audio.input' data-i18n='anyplay_32'>I2S input / overflow</option><option value='audio.encoder' data-i18n='anyplay_33'>Encoder / timing / errors</option>
+<option value='audio.packet' data-i18n='anyplay_34'>Packet size / sending / application drops</option><option value='transport.queue' data-i18n='anyplay_35'>Send queue / stack drops</option>
+<option value='transport.timing' data-i18n='anyplay_36'>Congestion / send interval</option><option value='system' data-i18n='anyplay_37'>Sender memory / errors</option>
+<option value='uart' data-i18n='anyplay_38'>UART frames / CRC / retries</option><option value='summary' data-i18n='anyplay_39'>Sender summary</option>
+</select><p id='bt-diag-age' class='bt-note'></p>
+<p class='bt-note'><span data-i18n='anyplay_40'>Connection RSSI is a deviation from the ideal range, not scan RSSI in dBm. MTU is a negotiated limit, not a signal-strength measure. Sent counters do not prove speaker playback.</span></p>
+<table class='bt-table'><tbody id='bt-diag-table'></tbody></table>
+<details><summary><span data-i18n='anyplay_41'>Raw data</span></summary><pre id='bt-diag-raw'></pre></details>
+</details><div id='bt-diagnostics-msg' role='status'></div></div>
 <div id='assets-version-msg' class='msg info' role='status' hidden></div>
 <div class='card'>
 <h2 data-i18n='card_system'>System</h2>
@@ -283,7 +301,7 @@
 <div class='info-item'><label data-i18n='info_reset'>Reset Reason</label><span id='info-reset'>-</span></div>
 <div class='info-item'><label data-i18n='info_firmware_version'>Firmware Version</label><span id='info-build'>-</span></div>
 </div>
-<div class='actions'><button class='btn btn-danger' onclick='restart()' data-i18n='btn_restart'>Restart Device</button></div>
+<div class='actions'><button class='btn btn-secondary' onclick='restart()' data-i18n='btn_restart'>Restart Device</button></div>
 </div>
 <div class='card'>
 <h2 data-i18n='card_firmware'>Firmware Update</h2>
@@ -301,21 +319,123 @@
 </div>
 
 </div>
+<dialog id='hostname-dialog' aria-labelledby='hostname-dialog-title' aria-describedby='hostname-dialog-message hostname-dialog-help'>
+<form method='dialog'><div class='dialog-symbol' aria-hidden='true'>!</div><h2 id='hostname-dialog-title'></h2><p id='hostname-dialog-message'></p><p id='hostname-dialog-url' class='dialog-url'></p><p id='hostname-dialog-help' class='hint'></p><div class='actions'><button id='hostname-dialog-cancel' class='btn btn-secondary' value='cancel' data-i18n='dialog_cancel'>Cancel</button><button id='hostname-dialog-confirm' class='btn btn-primary' value='confirm' data-i18n='dialog_confirm'>Confirm change</button></div></form>
+</dialog>
 <script>
-function msg(id,txt,type){var e=document.getElementById(id);if(e){var n=document.createElement('div');n.className='msg '+type;n.textContent=txt;e.replaceChildren(n);setTimeout(function(){e.replaceChildren();},4000);}}
+function msg(id,txt,type){
+  var e=document.getElementById(id);if(!e)return;
+  var n=document.createElement('div');n.className='msg '+type;n.textContent=txt;e.replaceChildren(n);
+  e.setAttribute('role',type==='err'?'alert':'status');
+  if(type==='ok'){
+    markSettingsSaved(e);
+    if(id!=='name-msg'&&id!=='dual-msg')setTimeout(function(){if(e.firstChild===n)e.replaceChildren();},4000);
+  }
+}
+
+var currentTab='wifi';
+var settingSnapshots=new Map();
+function sectionFields(section){return Array.from(section.querySelectorAll('input:not([type="file"]),select')).filter(function(field){return field.closest('.setting-section')===section;});}
+function fieldValue(field){return field.type==='checkbox'?field.checked:field.value;}
+function enableSetting(element){
+  var section=element&&element.closest&&element.closest('.setting-section');
+  if(section)section.querySelectorAll('input,select,button').forEach(function(control){control.disabled=false;});
+}
+function markSettingsSaved(element){
+  var section=element&&element.closest&&element.closest('.setting-section');if(!section)return;
+  settingSnapshots.set(section,sectionFields(section).map(function(field){return {field:field,value:fieldValue(field)};}));
+  section.removeAttribute('data-unsaved');
+  var note=section.querySelector('.unsaved-note');if(note)note.hidden=true;
+}
+window.markSettingsSaved=markSettingsSaved;
+function updateSettingDirty(section){
+  var snapshot=settingSnapshots.get(section);if(!snapshot)return;
+  var changed=snapshot.some(function(item){return fieldValue(item.field)!==item.value;});
+  section.toggleAttribute('data-unsaved',changed);
+  var note=section.querySelector('.unsaved-note');
+  if(!note){note=document.createElement('p');note.className='hint unsaved-note';note.setAttribute('data-i18n','unsaved_changes');section.appendChild(note);}
+  note.textContent=t('unsaved_changes');note.hidden=!changed;
+  refreshNameFollowControls();
+}
+function initSettingsTracking(){
+  document.querySelectorAll('.setting-section').forEach(markSettingsSaved);
+  ['input','change'].forEach(function(type){document.addEventListener(type,function(event){
+    var section=event.target.closest&&event.target.closest('.setting-section');if(section)updateSettingDirty(section);
+  });});
+  window.addEventListener('beforeunload',function(event){if(document.querySelector('[data-unsaved]')){event.preventDefault();event.returnValue='';}});
+}
+function guardSettingSaves(){
+  var sections={saveName:'dev-name',saveNameFollow:'name-follow-enabled',saveBrightness:'led-brightness',saveChannel:'chan-mode',saveDual:'dual-mode',saveVolProtect:'vol-protect',saveDisplaySleep:'display-sleep-standby',saveDisplayTitle:'display-title',saveBtMediaDisplay:'bt-media-display'};
+  Object.keys(sections).forEach(function(name){
+    var action=window[name];
+    window[name]=async function(){
+      var field=document.getElementById(sections[name]),section=field.closest&&field.closest('.setting-section');
+      if(!section)return action.apply(this,arguments);
+      if(section.dataset.saving)return;
+      section.dataset.saving='true';section.setAttribute('aria-busy','true');
+      var controls=Array.from(section.querySelectorAll('input,select,button')).map(function(control){return {control:control,disabled:control.disabled};});
+      controls.forEach(function(item){item.control.disabled=true;});
+      try{return await action.apply(this,arguments);}
+      finally{controls.forEach(function(item){item.control.disabled=item.disabled;});delete section.dataset.saving;section.removeAttribute('aria-busy');if(window.refreshSelectControls)window.refreshSelectControls();refreshNameFollowControls();}
+    };
+  });
+}
+async function requestTab(name){
+  if(name!==currentTab){
+    var page=document.getElementById('panel-'+currentTab);
+    var saving=page.querySelector('[data-saving]')||currentTab==='general'&&window.hostnameBusy||
+      (currentTab==='audio'||currentTab==='bt')&&typeof btSettingsBusy==='function'&&btSettingsBusy()||
+      currentTab==='audio'&&window.audioSyncSaving;
+    if(saving){
+      var notice=page.querySelector('.navigation-busy');
+      if(!notice){notice=document.createElement('div');notice.className='msg info navigation-busy';notice.setAttribute('role','status');page.prepend(notice);}
+      notice.textContent=t('msg_saving_wait');
+      setTimeout(function(){notice.remove();},3000);
+      if(location.hash!=='#'+currentTab)history.replaceState(null,'','#'+currentTab);
+      return;
+    }
+    var dirty=page.querySelectorAll('[data-unsaved]');
+    if(dirty.length){
+      var discard=await confirmLocalChange({title:t('unsaved_leave_title'),message:t('unsaved_leave_help'),url:'',help:'',confirmKey:'discard_changes',cancelKey:'keep_editing'});
+      if(!discard){if(location.hash!=='#'+currentTab)history.replaceState(null,'','#'+currentTab);return;}
+      dirty.forEach(function(section){
+        (settingSnapshots.get(section)||[]).forEach(function(item){
+          if(item.field.type==='checkbox')item.field.checked=item.value;else item.field.value=item.value;
+          if(item.field.id==='hostname-input'){delete item.field.dataset.dirty;updateHostnameInput();}
+          if(item.field.type==='range')item.field.dispatchEvent(new Event('input',{bubbles:true}));
+        });
+        markSettingsSaved(section);
+      });
+      if(window.discardAnyPlayEdits)window.discardAnyPlayEdits();
+      refreshNameFollowControls();
+    }
+  }
+  showTab(name);
+}
 
 function showTab(name){
-  document.querySelectorAll('.tab').forEach(function(b){b.classList.toggle('active',b.getAttribute('data-tab')===name);});
+  var requested=document.getElementById('tab-'+name);
+  if(!requested||requested.hidden)name=name==='bt'?'general':'wifi';
+  currentTab=name;
+  document.querySelectorAll('.main-nav .tab').forEach(function(b){var active=b.getAttribute('data-tab')===name;b.classList.toggle('active',active);b.setAttribute('aria-selected',String(active));b.tabIndex=active?0:-1;});
   document.querySelectorAll('.tab-panel').forEach(function(p){p.classList.toggle('active',p.id==='panel-'+name);});
+  var title=document.getElementById('page-title');
+  title.setAttribute('data-i18n','tab_'+name);title.textContent=t('tab_'+name);
   if(location.hash!=='#'+name){try{history.replaceState(null,'','#'+name);}catch(e){location.hash=name;}}
 }
 function tabFromHash(){
   var h=(location.hash||'#wifi').replace('#','');
-  if(['wifi','bt','general','system'].indexOf(h)<0)h='wifi';
+  if(['wifi','bt','audio','general','system'].indexOf(h)<0)h='wifi';
   showTab(h);
 }
 
+var wifiScanning=false;
 async function scanWiFi(){
+  if(wifiScanning)return;wifiScanning=true;document.getElementById('wifi-scan').disabled=true;
+  try{await performWiFiScan();}
+  finally{wifiScanning=false;document.getElementById('wifi-scan').disabled=false;}
+}
+async function performWiFiScan(){
   var l=document.getElementById('wifi-list');
   l.innerHTML='<div class="msg info">'+t('msg_scanning')+'</div>';
   var deadline=Date.now()+25000;
@@ -353,80 +473,89 @@ async function scanWiFi(){
 async function saveWiFi(){
   var s=document.getElementById('wifi-ssid').value.trim();var p=document.getElementById('wifi-pass').value;
   if(!s){msg('wifi-msg',t('msg_enter_ssid'),'err');return;}
-  msg('wifi-msg',t('msg_saved_restarting'),'ok');
+  msg('wifi-msg',t('msg_connecting'),'info');
   window.location.href='/api/wifi/config?ssid='+encodeURIComponent(s)+'&password='+encodeURIComponent(p);
 }
+async function loadSetting(controlId,messageId,url,apply,retry){
+  var field=document.getElementById(controlId),section=field.closest&&field.closest('.setting-section');
+  var controls=section?Array.from(section.querySelectorAll('input,select,button')):[field];
+  controls.forEach(function(control){control.disabled=true;});
+  msg(messageId,t('status_loading'),'info');
+  var abort=new AbortController(),timer=setTimeout(function(){abort.abort();},8000);
+  try{
+    var response=await fetch(url,{cache:'no-store',signal:abort.signal}),data=await response.json();
+    if(!response.ok||!data.success)throw new Error('Settings unavailable');
+    apply(data);markSettingsSaved(field);document.getElementById(messageId).replaceChildren();
+    controls.forEach(function(control){control.disabled=false;});
+  }catch(error){
+    msg(messageId,t('msg_load_failed'),'err');
+    var button=document.createElement('button');button.type='button';button.className='btn btn-secondary';
+    button.textContent=t('btn_retry');button.setAttribute('data-i18n','btn_retry');button.onclick=retry;
+    document.getElementById(messageId).appendChild(button);
+  }finally{clearTimeout(timer);}
+}
 async function loadBrightness(){
-  try{var r=await fetch('/api/led/brightness');var d=await r.json();
-    if(d.success){var s=document.getElementById('led-brightness');s.value=d.brightness;
-      document.getElementById('led-pct').textContent=Math.round(d.brightness/255*100)+'%';}}
-  catch(e){console.warn('Could not load LED brightness',e);}}
+  return loadSetting('led-brightness','brightness-msg','/api/led/brightness',function(d){
+    document.getElementById('led-brightness').value=d.brightness;
+    document.getElementById('led-pct').textContent=Math.round(d.brightness/255*100)+'%';
+  },loadBrightness);}
 async function saveBrightness(){
   var v=Number.parseInt(document.getElementById('led-brightness').value,10);
   try{var r=await fetch('/api/led/brightness',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({brightness:v})});
-    var d=await r.json();if(d.success){msg('brightness-msg',t('msg_saved'),'ok');}else{msg('brightness-msg',d.error,'err');}}
+    var d=await r.json();if(r.ok&&d.success){msg('brightness-msg',t('msg_saved'),'ok');}else{msg('brightness-msg',t('msg_error'),'err');}}
   catch(e){msg('brightness-msg',t('msg_error'),'err');}}
 async function loadVolProtect(){
-  try{var r=await fetch('/api/audio/volume_protection');var d=await r.json();
-    if(d.success){var s=document.getElementById('vol-protect');s.value=d.percent;
-      document.getElementById('vol-protect-pct').textContent=d.percent+'%';}}
-  catch(e){console.warn('Could not load volume protection',e);}}
+  return loadSetting('vol-protect','vol-protect-msg','/api/audio/volume_protection',function(d){
+    document.getElementById('vol-protect').value=d.percent;document.getElementById('vol-protect-pct').textContent=d.percent+'%';
+  },loadVolProtect);}
 async function saveVolProtect(){
   var v=Number.parseInt(document.getElementById('vol-protect').value,10);
   try{var r=await fetch('/api/audio/volume_protection',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({percent:v})});
-    var d=await r.json();if(d.success){msg('vol-protect-msg',t('msg_saved'),'ok');
+    var d=await r.json();if(r.ok&&d.success){
       if(typeof d.percent==='number'){document.getElementById('vol-protect').value=d.percent;
-        document.getElementById('vol-protect-pct').textContent=d.percent+'%';}}
-    else{msg('vol-protect-msg',d.error,'err');}}
+        document.getElementById('vol-protect-pct').textContent=d.percent+'%';}msg('vol-protect-msg',t('msg_saved'),'ok');}
+    else{msg('vol-protect-msg',t('msg_error'),'err');}}
   catch(e){msg('vol-protect-msg',t('msg_error'),'err');}}
 async function loadDisplaySleep(){
-  try{var r=await fetch('/api/display/sleep');var d=await r.json();
-    if(d.success){
-      var sb=document.getElementById('display-sleep-standby');
-      var pl=document.getElementById('display-sleep-playing');
-      if(sb){sb.value=String(d.standby!=null?d.standby:d.sleep);}
-      if(pl){pl.value=String(d.playing!=null?d.playing:-1);}
-    }}
-  catch(e){var g=document.getElementById('display-sleep-group');if(g){g.style.display='none';return;}}
-  try{var r2=await fetch('/api/display/title_mode');var d2=await r2.json();
-    if(d2.success){document.getElementById('display-title').value=d2.mode||'model';}}
-  catch(e){}}
+  await loadDisplayTiming();
+  await loadDisplayTitle();
+}
+async function loadDisplayTiming(){
+  return loadSetting('display-sleep-standby','display-sleep-msg','/api/display/sleep',function(d){
+    document.getElementById('display-sleep-standby').value=String(d.standby!=null?d.standby:d.sleep);
+    document.getElementById('display-sleep-playing').value=String(d.playing!=null?d.playing:-1);
+  },loadDisplayTiming);
+}
+async function loadDisplayTitle(){
+  return loadSetting('display-title','display-title-msg','/api/display/title_mode',function(d){
+    document.getElementById('display-title').value=d.mode||'model';
+  },loadDisplayTitle);}
 async function saveDisplaySleep(){
   var standby=Number.parseInt(document.getElementById('display-sleep-standby').value,10);
   var playing=Number.parseInt(document.getElementById('display-sleep-playing').value,10);
   try{var r=await fetch('/api/display/sleep',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({standby:standby,playing:playing})});
-    var d=await r.json();if(d.success){msg('display-sleep-msg',t('msg_saved'),'ok');}else{msg('display-sleep-msg',d.error,'err');}}
+    var d=await r.json();if(r.ok&&d.success){msg('display-sleep-msg',t('msg_saved'),'ok');}else{msg('display-sleep-msg',t('msg_error'),'err');}}
   catch(e){msg('display-sleep-msg',t('msg_error'),'err');}}
 async function saveDisplayTitle(){
   var v=document.getElementById('display-title').value;
   try{var r=await fetch('/api/display/title_mode',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode:v})});
-    var d=await r.json();if(d.success){msg('display-title-msg',t('msg_saved'),'ok');}else{msg('display-title-msg',d.error,'err');}}
+    var d=await r.json();if(r.ok&&d.success){msg('display-title-msg',t('msg_saved'),'ok');}else{msg('display-title-msg',t('msg_error'),'err');}}
   catch(e){msg('display-title-msg',t('msg_error'),'err');}}
 async function loadBtMediaDisplay(){
-  try{var r=await fetch('/api/bt/media_display');var d=await r.json();
-    if(d.success){
-      document.getElementById('bt-body').style.display='';
-      document.getElementById('bt-empty').style.display='none';
-      document.getElementById('bt-media-display').checked=!!d.enabled;
-    }else{
-      document.getElementById('bt-body').style.display='none';
-      document.getElementById('bt-empty').style.display='';
-    }}
-  catch(e){
-    document.getElementById('bt-body').style.display='none';
-    document.getElementById('bt-empty').style.display='';
-  }
+  document.getElementById('bt-body').style.display='';
+  return loadSetting('bt-media-display','bt-media-msg','/api/bt/media_display',function(d){
+    document.getElementById('bt-media-display').checked=!!d.enabled;
+  },loadBtMediaDisplay);
 }
 async function saveBtMediaDisplay(){
   var on=document.getElementById('bt-media-display').checked;
   try{var r=await fetch('/api/bt/media_display',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled:on})});
-    var d=await r.json();if(d.success){msg('bt-media-msg',t('msg_saved'),'ok');}else{msg('bt-media-msg',d.error,'err');}}
+    var d=await r.json();if(r.ok&&d.success){msg('bt-media-msg',t('msg_saved'),'ok');}else{msg('bt-media-msg',t('msg_error'),'err');}}
   catch(e){msg('bt-media-msg',t('msg_error'),'err');}}
 async function loadChannel(){
-  try{var r=await fetch('/api/audio/channel');var d=await r.json();
-    if(d.success){document.getElementById('chan-mode').value=String(d.mode);
-      chanLocked=!!d.locked;chanDsp=!!d.dsp;}}
-  catch(e){console.warn('Could not load channel mode',e);}
+  await loadSetting('chan-mode','chan-msg','/api/audio/channel',function(d){
+    document.getElementById('chan-mode').value=String(d.mode);chanLocked=!!d.locked;chanDsp=!!d.dsp;
+  },loadChannel);
   applyAmpLayout();}
 var dualDevices=1;
 var dualLoaded=false;
@@ -441,14 +570,16 @@ function applyAmpLayout(){
   document.getElementById('chan-label').textContent=chanDsp?t('lbl_input_channel'):t('lbl_channel');
   options[0].text=chanDsp?t('chan_both'):t('chan_stereo');
   options[3].text=chanDsp?t('chan_both'):t('chan_mono');
+  document.getElementById('audio-output-card').hidden=dsp;
+  if(window.refreshSelectControls)window.refreshSelectControls();
 }
 async function saveChannel(){
   var v=Number.parseInt(document.getElementById('chan-mode').value,10);
   try{var r=await fetch('/api/audio/channel',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode:v})});
-    var d=await r.json();if(d.success){msg('chan-msg',t('msg_saved'),'ok');
+    var d=await r.json();if(r.ok&&d.success){
       if(typeof d.mode==='number'){document.getElementById('chan-mode').value=String(d.mode);}
-      chanLocked=!!d.locked;applyAmpLayout();}
-    else{msg('chan-msg',d.error,'err');}}
+      chanLocked=!!d.locked;applyAmpLayout();msg('chan-msg',t('msg_saved'),'ok');}
+    else{msg('chan-msg',t('msg_error'),'err');}}
   catch(e){msg('chan-msg',t('msg_error'),'err');}}
 async function loadDual(){
   try{var r=await fetch('/api/audio/dual');if(!r.ok)return;var d=await r.json();
@@ -460,6 +591,7 @@ async function loadDual(){
         sel.querySelector('option[value="1"]').textContent=t('opt_biamp_unavailable');
       }
       document.getElementById('dual-group').style.display='';
+      enableSetting(sel);markSettingsSaved(sel);
       if(d.restart_required){msg('dual-msg',t('msg_restart_wiring'),'err');}}}
   catch(e){console.warn('Could not load dual DAC mode',e);}
   applyAmpLayout();}
@@ -469,28 +601,97 @@ async function saveDual(){
   if(v!==dualMode&&!confirm(t(DUAL_WARN[v]))){sel.value=String(dualMode);return;}
   try{var r=await fetch('/api/audio/dual',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode:v})});
     var d=await r.json();
-    if(d.success){dualMode=v;msg('dual-msg',t('msg_saved_rewire'),'ok');}
-    else{sel.value=String(dualMode);msg('dual-msg',d.error,'err');}}
+    if(r.ok&&d.success){dualMode=v;msg('dual-msg',t('msg_saved_rewire'),'ok');}
+    else{sel.value=String(dualMode);msg('dual-msg',t('msg_error'),'err');}}
   catch(e){sel.value=String(dualMode);msg('dual-msg',t('msg_error'),'err');}}
 async function saveName(){
+  if((window.PRODUCT_CAPABILITIES||{}).name_follow&&(!nameFollowState||nameFollowState.enabled))return;
   var n=document.getElementById('dev-name').value.trim();if(!n){msg('name-msg',t('msg_enter_name'),'err');return;}
   try{var r=await fetch('/api/device/name',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:n})});
-    var d=await r.json();if(d.success){msg('name-msg',t('msg_saved_restart_apply'),'ok');loadInfo();}else{msg('name-msg',d.error,'err');}}
+    var d=await r.json();if(r.ok&&d.success){if(typeof d.name==='string')document.getElementById('dev-name').value=d.name;msg('name-msg',t(d.restart_required===false?'msg_saved':'msg_saved_restart_apply'),'ok');loadInfo();}else{msg('name-msg',t('msg_error'),'err');}}
   catch(e){msg('name-msg',t('msg_error'),'err');}}
+var nameFollowState=null,nameFollowLoading=false,nameFollowBusy=false,nameFollowReadError=false,nameFollowEpoch=0;
+function applyDeviceName(name){
+  if(typeof name!=='string')return;
+  var field=document.getElementById('dev-name'),section=document.getElementById('manual-name-section');
+  document.getElementById('info-name').textContent=name;
+  field.placeholder=name;
+  if(!('unsaved' in section.dataset)&&!section.dataset.saving){field.value=name;field.dataset.loaded='true';markSettingsSaved(field);}
+  if(!(window.PRODUCT_CAPABILITIES||{}).name_follow)enableSetting(field);
+  refreshNameFollowControls();
+}
+function refreshNameFollowControls(){
+  if(!(window.PRODUCT_CAPABILITIES||{}).name_follow)return;
+  var group=document.getElementById('name-follow-group'),manual=document.getElementById('manual-name-section');
+  var checkbox=document.getElementById('name-follow-enabled'),field=document.getElementById('dev-name');
+  var busy=nameFollowBusy||!!group.dataset.saving,manualBusy=!!manual.dataset.saving;
+  var loaded=!!nameFollowState,locked=!loaded||nameFollowState.enabled||checkbox.checked;
+  field.disabled=!field.dataset.loaded||busy||manualBusy||locked;
+  document.getElementById('name-save').disabled=field.disabled;
+  checkbox.disabled=!loaded||busy||manualBusy||('unsaved' in manual.dataset);
+  document.getElementById('name-follow-save').disabled=checkbox.disabled||checkbox.checked===nameFollowState.enabled;
+}
+function renderNameFollow(state,replaceDraft){
+  nameFollowState=state;
+  var group=document.getElementById('name-follow-group'),checkbox=document.getElementById('name-follow-enabled');
+  if(replaceDraft||!('unsaved' in group.dataset)&&!group.dataset.saving){checkbox.checked=state.enabled;markSettingsSaved(checkbox);}
+  applyDeviceName(state.name);
+  var status=document.getElementById('name-follow-status'),key='';
+  if(state.enabled){
+    if(state.sync_error)key='name_follow_sync_failed';
+    else if(!state.connected)key='name_follow_waiting';
+    else if(!state.speaker_name)key='name_follow_resolving';
+    else if(!state.synced||!state.advertised)key='name_follow_updating';
+  }
+  status.hidden=!key;status.textContent=key?t(key):'';refreshNameFollowControls();
+}
+async function fetchNameFollow(body){
+  var abort=new AbortController(),timer=setTimeout(function(){abort.abort();},8000);
+  try{
+    var options={cache:'no-store',signal:abort.signal};
+    if(body!==undefined){options.method='POST';options.headers={'Content-Type':'application/json'};options.body=JSON.stringify(body);}
+    var response=await fetch('/api/device/name-follow',options),state=await response.json();
+    if(!response.ok||!state.success||typeof state.enabled!=='boolean'||typeof state.name!=='string')throw new Error('Name settings unavailable');
+    return state;
+  }finally{clearTimeout(timer);}
+}
+async function loadNameFollow(){
+  if(!(window.PRODUCT_CAPABILITIES||{}).name_follow||nameFollowBusy||nameFollowLoading)return;
+  var epoch=nameFollowEpoch;nameFollowLoading=true;
+  try{var state=await fetchNameFollow();if(epoch===nameFollowEpoch){renderNameFollow(state,false);if(nameFollowReadError)document.getElementById('name-follow-msg').replaceChildren();nameFollowReadError=false;}}
+  catch(error){
+    if(epoch!==nameFollowEpoch)return;
+    nameFollowReadError=true;
+    msg('name-follow-msg',t('msg_load_failed'),'err');
+    var button=document.createElement('button');button.type='button';button.className='btn btn-secondary';button.textContent=t('btn_retry');button.onclick=loadNameFollow;
+    document.getElementById('name-follow-msg').appendChild(button);
+  }finally{nameFollowLoading=false;refreshNameFollowControls();}
+}
+async function saveNameFollow(){
+  if(!nameFollowState||nameFollowBusy)return;
+  var checkbox=document.getElementById('name-follow-enabled');
+  if(checkbox.checked===nameFollowState.enabled)return;
+  if('unsaved' in document.getElementById('manual-name-section').dataset){msg('name-follow-msg',t('name_follow_manual_pending'),'err');return;}
+  nameFollowBusy=true;++nameFollowEpoch;refreshNameFollowControls();
+  try{var state=await fetchNameFollow({enabled:checkbox.checked});renderNameFollow(state,true);msg('name-follow-msg',t('msg_saved'),'ok');}
+  catch(error){msg('name-follow-msg',t('msg_error'),'err');}
+  finally{nameFollowBusy=false;refreshNameFollowControls();}
+}
 async function startOTA(){
   var f=document.getElementById('fw-file').files[0];if(!f){msg('ota-msg',t('msg_select_file'),'err');return;}
   document.getElementById('ota-btn').disabled=true;msg('ota-msg',t('msg_uploading'),'info');
   try{var response=await fetch('/api/ota/update',{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:f});
-    if(!response.ok)throw new Error(await response.text());
+    if(!response.ok)throw new Error(t('msg_ota_rejected'));
     msg('ota-msg',t('msg_done_reboot'),'ok');}
-  catch(e){msg('ota-msg',e.message||t('msg_error'),'err');document.getElementById('ota-btn').disabled=false;}}
+  catch(e){msg('ota-msg',t('msg_ota_rejected'),'err');document.getElementById('ota-btn').disabled=false;}}
 async function restart(){
   msg('ota-msg',t('msg_restarting'),'info');
   window.location.href='/api/system/restart';
 }
 async function loadInfo(){
   try{var r=await fetch('/api/system/info');var d=await r.json();
-    if(d.success){var i=d.info;
+    if(r.ok&&d.success){var i=d.info;
+      if(i.network_access&&typeof renderLocalAccess==='function')renderLocalAccess(i.network_access,false);
       var mdl=i.device_model_disp||window.DEVICE_MODEL_DISP;
       if(mdl){var h=document.getElementById('app-title');if(h){h.textContent=mdl;}var suffix=i.device_name&&i.device_name!==mdl?(' - '+i.device_name):'';document.title=mdl+suffix;}
       var b=document.getElementById('status-bar');
@@ -515,8 +716,9 @@ async function loadInfo(){
       document.getElementById('info-chan').textContent=i.wifi_channel||'-';
       document.getElementById('info-phy').textContent=i.wifi_phy||'-';
       document.getElementById('info-bssid').textContent=i.wifi_bssid||'-';
-      if(i.eq_supported||i.sub_supported){document.getElementById('eq-link').style.display='';}
-      document.getElementById('dev-name').placeholder=i.device_name||'';}}catch(e){}}
+      if(window.PRODUCT_ID==='generic'&&(i.eq_supported||i.sub_supported)){document.getElementById('eq-link').style.display='';}
+      applyDeviceName(i.device_name||'');
+    }}catch(e){var status=document.getElementById('status-bar');status.className='status-bar err';status.textContent=t('msg_load_failed');}}
 
 /* ---- Speedtest (embedded) ---- */
 function stLog(s){var l=document.getElementById('st-log');l.textContent+=s+'\n';l.scrollTop=l.scrollHeight;}
@@ -600,12 +802,17 @@ function loadProductModule(src){
   return new Promise(function(resolve,reject){var script=document.createElement('script');script.src=src;script.onload=resolve;script.onerror=reject;document.head.appendChild(script);});
 }
 async function verifyProductAssets(){
+  if(typeof window.setTheme!=='function'||typeof window.setLocalAccessEnabled!=='function'){
+    var missing=document.getElementById('assets-msg');missing.textContent=t('msg_assets_mismatch');missing.hidden=false;
+    document.querySelectorAll('[data-theme-select], [onclick^="copyLocalAddress"]').forEach(function(control){control.disabled=true;});
+    return false;
+  }
   if(window.PRODUCT_ID==='generic')return true;
   try{
     var response=await fetch('/product-manifest.json',{cache:'no-store'});
     if(!response.ok)throw new Error('missing assets');
     var assets=await response.json();
-    if(assets.product_id!==window.PRODUCT_ID||assets.webui_schema!==window.WEBUI_SCHEMA||assets.webui_schema!==1)throw new Error('asset mismatch');
+    if(assets.product_id!==window.PRODUCT_ID||assets.webui_schema!==window.WEBUI_SCHEMA||assets.webui_schema!==2)throw new Error('asset mismatch');
     var versionNotice=document.getElementById('assets-version-msg');
     versionNotice.hidden=assets.product_version===window.FIRMWARE_VERSION&&assets.upstream_version===window.UPSTREAM_VERSION;
     if(!versionNotice.hidden)versionNotice.textContent=t('msg_assets_version')+' '+assets.product_version+' / '+window.FIRMWARE_VERSION;
@@ -617,13 +824,19 @@ async function verifyProductAssets(){
   }
 }
 async function initProductFeatures(){
+  if(typeof setLocalAccessEnabled==='function')setLocalAccessEnabled(false);
   if(!await verifyProductAssets())return;
+  setLocalAccessEnabled(window.WEBUI_SCHEMA===2);
   var c=window.PRODUCT_CAPABILITIES||{};
+  document.getElementById('tab-bt').hidden=!c.bt_transmitter;
   document.getElementById('bt-card').hidden=!c.bt_transmitter;
+  ['cube-volume-card','cube-codec-card','cube-diagnostics-card'].forEach(function(id){document.getElementById(id).hidden=!c.bt_transmitter;});
   document.getElementById('audio-sync-group').hidden=!c.audio_sync;
   document.getElementById('volume-protection-card').hidden=!c.volume_protection;
   document.getElementById('display-sleep-group').hidden=!c.display;
-  document.getElementById('bt-empty').style.display=(c.bp1048||c.bt_transmitter)?'none':'';
+  document.getElementById('screen-card').hidden=!c.display;
+  document.getElementById('name-follow-group').hidden=!c.name_follow;
+  if(c.name_follow)await loadNameFollow();
   if(c.bt_transmitter){
     try{await loadProductModule('/anyplay.js');window.initAnyPlayCube();}
     catch(e){var notice=document.getElementById('assets-msg');notice.textContent=t('msg_assets_mismatch');notice.hidden=false;}
@@ -631,21 +844,34 @@ async function initProductFeatures(){
   if(c.volume_protection)await loadVolProtect();
   if(c.display)await loadDisplaySleep();
   if(c.bp1048)await loadBtMediaDisplay();
+  tabFromHash();
 }
-window.onLangChange=function(){loadInfo();applyAmpLayout();if(window.onAnyPlayCubeLangChange)window.onAnyPlayCubeLangChange();};
+window.onLangChange=function(){tabFromHash();loadInfo();applyAmpLayout();if(typeof localAccess!=='undefined'&&localAccess&&typeof renderLocalAccess==='function')renderLocalAccess(localAccess,false);if(window.onAnyPlayCubeLangChange)window.onAnyPlayCubeLangChange();};
 window.onload=async function(){
-  document.querySelectorAll('.tab').forEach(function(btn){
-    btn.addEventListener('click',function(){showTab(btn.getAttribute('data-tab'));});
+  document.querySelectorAll('.main-nav .tab').forEach(function(btn){
+    btn.addEventListener('click',function(){requestTab(btn.getAttribute('data-tab'));});
+    btn.addEventListener('keydown',function(event){
+      var tabs=Array.from(document.querySelectorAll('.main-nav .tab')).filter(function(tab){return !tab.hidden;}),index=tabs.indexOf(btn),next=index;
+      if(event.key==='ArrowRight'||event.key==='ArrowDown')next=(index+1)%tabs.length;
+      else if(event.key==='ArrowLeft'||event.key==='ArrowUp')next=(index+tabs.length-1)%tabs.length;
+      else if(event.key==='Home')next=0;else if(event.key==='End')next=tabs.length-1;else return;
+      event.preventDefault();requestTab(tabs[next].getAttribute('data-tab')).then(function(){document.getElementById('tab-'+currentTab).focus();});
+    });
   });
-  window.addEventListener('hashchange',tabFromHash);
+  window.addEventListener('hashchange',function(){var name=location.hash.slice(1);requestTab(['wifi','bt','audio','general','system'].indexOf(name)>=0?name:'wifi');});
+  document.getElementById('tab-bt').hidden=!(window.PRODUCT_CAPABILITIES||{}).bt_transmitter;
   tabFromHash();
   document.getElementById('fw-file').onchange=function(e){var f=e.target.files[0];
     document.getElementById('fw-name').textContent=f?f.name:t('fw_no_file');
     document.getElementById('ota-btn').disabled=!f;};
+  document.querySelectorAll('.setting-section input,.setting-section select,.setting-section button:not([onclick="restart()"])').forEach(function(control){control.disabled=true;});
+  initSettingsTracking();
+  guardSettingSaves();
   await loadInfo();
   await loadBrightness();
   await loadChannel();
   await initProductFeatures();
   setInterval(loadInfo,30000);
+  if((window.PRODUCT_CAPABILITIES||{}).name_follow)setInterval(function(){if(!document.hidden)loadNameFollow();},5000);
 };
 </script></body></html>
