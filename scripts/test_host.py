@@ -70,6 +70,8 @@ def main() -> int:
         common = [ROOT / "main", ROOT / "main/products", ROOT / "main/products/anyplay_cube",
                   ROOT / "main/products/dspbox_pro", ROOT / "main/services"]
         tests = [
+            ("test_logo_delay", common, [], []),
+            ("test_cube_hardware", common, [], []),
             ("test_software_eq_dsp", [ROOT / "main/audio"], [], []),
             ("test_software_eq_service", [ROOT / "tests/software_eq_host", ROOT / "main/audio", cjson],
              [cjson / "cJSON.c"], []),

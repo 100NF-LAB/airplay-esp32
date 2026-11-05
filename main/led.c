@@ -7,6 +7,12 @@
 #include "freertos/timers.h"
 #include "rtsp_events.h"
 #include "settings.h"
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+#include "indicators.h"
+#include "logo_delay.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
+#endif
 
 #if CONFIG_LED_STATUS_GPIO >= 0 || CONFIG_LED_ERROR_GPIO >= 0
 #include "driver/ledc.h"
@@ -29,12 +35,16 @@
 
 static const char *TAG = "led";
 
-// Module-level brightness (0–255), shared across all LED types.
+// Base brightness (0–255): Cube LOGO, all LED types on other products.
 // Loaded from NVS in led_init(); updated by led_set_brightness().
 static uint8_t s_brightness = CONFIG_LED_STATUS_BRIGHTNESS;
 static uint8_t s_user_brightness = CONFIG_LED_STATUS_BRIGHTNESS;
 static uint8_t s_runtime_limit = 100;
 static bool s_initialized;
+static bool s_led_power_save = false;
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+static uint8_t s_indicator_brightness = SETTINGS_DEFAULT_INDICATOR_BRIGHTNESS;
+#endif
 
 // ============================================================================
 // Configuration helpers - map Kconfig to led_mode_t
@@ -331,17 +341,100 @@ static void error_led_set(bool on) {
 static led_strip_handle_t s_rgb_strip = NULL;
 static led_mode_t s_rgb_mode = LED_OFF;
 
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+static SemaphoreHandle_t s_rgb_lock;
+static TaskHandle_t s_rgb_task;
+static esp_timer_handle_t s_rgb_timer;
+static portMUX_TYPE s_logo_mux = portMUX_INITIALIZER_UNLOCKED;
+static logo_delay_t s_logo_delay;
+static void rgb_led_set_vu(float norm, float bass_ratio);
+_Static_assert(SETTINGS_AUDIO_SYNC_OFFSET_MAX_MS <= LOGO_DELAY_MAX_MS,
+               "LOGO queue must cover the audio sync range");
+
+static uint8_t cube_indicator_brightness(void) {
+  uint8_t limit = (uint16_t)s_runtime_limit * 255 / 100;
+  uint8_t maximum =
+      s_indicator_brightness < limit ? s_indicator_brightness : limit;
+  return s_led_power_save ? 0 : maximum;
+}
+
+static void cube_rgb_refresh(const cube_indicator_state_t *state) {
+  logo_frame_t frame;
+  portENTER_CRITICAL(&s_logo_mux);
+  logo_delay_configure(&s_logo_delay, settings_get_audio_sync_offset_ms());
+  bool due = logo_delay_take(&s_logo_delay, esp_timer_get_time(), &frame);
+  portEXIT_CRITICAL(&s_logo_mux);
+  if (due)
+    rgb_led_set_vu(frame.energy, frame.bass);
+  cube_rgb_t colors[4];
+  cube_indicator_colors(state, esp_timer_get_time() / 1000,
+                        cube_indicator_brightness(), colors);
+  if (xSemaphoreTake(s_rgb_lock, 0) == pdTRUE) {
+    for (unsigned i = 0; i < 4; ++i)
+      led_strip_set_pixel(s_rgb_strip, i + 1, colors[i].r, colors[i].g,
+                          colors[i].b);
+    esp_err_t err = led_strip_refresh(s_rgb_strip);
+    if (err != ESP_OK)
+      ESP_LOGW(TAG, "Cube RGB refresh failed: %s", esp_err_to_name(err));
+    xSemaphoreGive(s_rgb_lock);
+  }
+}
+
+static void cube_rgb_tick(void *unused) {
+  (void)unused;
+  xTaskNotifyGive(s_rgb_task);
+}
+
+static void cube_indicator_task(void *unused) {
+  (void)unused;
+  cube_indicator_state_t state = {0};
+  int64_t next_snapshot = 0;
+  for (;;) {
+    /* Coalesce missed ticks instead of sending a burst to catch up. */
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    int64_t now = esp_timer_get_time();
+    if (now >= next_snapshot) {
+      cube_indicators_snapshot(&state);
+      next_snapshot = now + 1000000;
+    }
+    cube_rgb_refresh(&state);
+  }
+}
+static bool rgb_lock(void) {
+  return s_rgb_lock && xSemaphoreTake(s_rgb_lock, 0) == pdTRUE;
+}
+static void rgb_unlock(void) {
+  xSemaphoreGive(s_rgb_lock);
+}
+#else
+static bool rgb_lock(void) {
+  return true;
+}
+static void rgb_unlock(void) {
+}
+#endif
+
 static void rgb_led_init(void) {
   led_strip_config_t strip_cfg = {
       .strip_gpio_num = CONFIG_LED_RGB_GPIO,
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+      .max_leds = 5,
+#else
       .max_leds = 1,
+#endif
       .led_model = LED_MODEL_WS2812,
       .flags.invert_out = false,
   };
   led_strip_rmt_config_t rmt_cfg = {
       .clk_src = RMT_CLK_SRC_DEFAULT,
       .resolution_hz = 10 * 1000 * 1000,
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+      /* 120 RGB bits + reset/end fit in one DMA half-buffer (128 symbols). */
+      .mem_block_symbols = 256,
+      .flags.with_dma = true,
+#else
       .flags.with_dma = false,
+#endif
   };
 
   if (led_strip_new_rmt_device(&strip_cfg, &rmt_cfg, &s_rgb_strip) != ESP_OK) {
@@ -351,26 +444,57 @@ static void rgb_led_init(void) {
   }
 
   led_strip_clear(s_rgb_strip);
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+  s_rgb_lock = xSemaphoreCreateMutex();
+  if (!s_rgb_lock || xTaskCreate(cube_indicator_task, "cube_led", 4096, NULL, 2,
+                                 &s_rgb_task) != pdPASS) {
+    ESP_LOGE(TAG, "Cube indicator task could not start");
+    return;
+  }
+  const esp_timer_create_args_t timer_config = {
+      .callback = cube_rgb_tick,
+      .name = "cube_rgb",
+      .skip_unhandled_events = true,
+  };
+  esp_err_t err = esp_timer_create(&timer_config, &s_rgb_timer);
+  if (err == ESP_OK)
+    err = esp_timer_start_periodic(s_rgb_timer, 1000000 / 30);
+  if (err != ESP_OK)
+    ESP_LOGE(TAG, "Cube RGB timer could not start: %s", esp_err_to_name(err));
+#endif
   ESP_LOGI(TAG, "RGB LED initialized on GPIO %d", CONFIG_LED_RGB_GPIO);
 }
 
 static void rgb_led_set_color(uint8_t r, uint8_t g, uint8_t b) {
-  if (!s_rgb_strip) {
+  if (!s_rgb_strip || !rgb_lock()) {
     return;
   }
   led_strip_set_pixel(s_rgb_strip, 0, r, g, b);
+#ifndef CONFIG_PRODUCT_ANYPLAY_CUBE
   led_strip_refresh(s_rgb_strip);
+#endif
+  rgb_unlock();
 }
 
 static void rgb_led_clear(void) {
-  if (!s_rgb_strip) {
+  if (!s_rgb_strip || !rgb_lock()) {
     return;
   }
-  led_strip_clear(s_rgb_strip);
+  led_strip_set_pixel(s_rgb_strip, 0, 0, 0, 0);
+#ifndef CONFIG_PRODUCT_ANYPLAY_CUBE
   led_strip_refresh(s_rgb_strip);
+#endif
+  rgb_unlock();
 }
 
 static void rgb_led_set_mode(led_mode_t mode) {
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+  if (mode != s_rgb_mode) {
+    portENTER_CRITICAL(&s_logo_mux);
+    logo_delay_clear(&s_logo_delay);
+    portEXIT_CRITICAL(&s_logo_mux);
+  }
+#endif
   s_rgb_mode = mode;
 
   switch (mode) {
@@ -399,6 +523,8 @@ static void rgb_led_set_vu(float norm, float bass_ratio) {
     return;
   }
 
+  // Music dynamics modulate brightness within the configured indicator limit.
+  // Cube feeds PCM before playback volume, so volume percentage adds no scale.
   uint8_t val = (uint8_t)(norm * (float)s_brightness);
   if (val < 1) {
     val = 1;
@@ -421,8 +547,13 @@ static void rgb_led_set_vu(float norm, float bass_ratio) {
     sat = (uint8_t)(255 - (uint8_t)((norm - 0.85f) / 0.15f * 80.0f));
   }
 
-  led_strip_set_pixel_hsv(s_rgb_strip, 0, hue, sat, val);
-  led_strip_refresh(s_rgb_strip);
+  if (rgb_lock()) {
+    led_strip_set_pixel_hsv(s_rgb_strip, 0, hue, sat, val);
+#ifndef CONFIG_PRODUCT_ANYPLAY_CUBE
+    led_strip_refresh(s_rgb_strip);
+#endif
+    rgb_unlock();
+  }
 }
 
 #else
@@ -457,7 +588,6 @@ typedef enum {
 
 static led_state_t s_prev_state = STATE_STANDBY;
 static led_state_t s_current_state = STATE_STANDBY;
-static bool s_led_power_save = false;
 
 static uint8_t scale_bright(uint8_t v) {
   return (uint8_t)((uint16_t)v * s_brightness / 255);
@@ -502,6 +632,7 @@ static void render_state(led_state_t state) {
     break;
 
   case STATE_ERROR:
+    rgb_led_set_mode(LED_STEADY);
 #if CONFIG_LED_ERROR_GPIO >= 0
     // Dedicated error LED - turn off status to avoid mixed signals
     status_led_set_mode(LED_OFF);
@@ -631,7 +762,18 @@ void led_audio_feed(const int16_t *pcm, size_t stereo_samples) {
   }
 
   status_led_set_vu(norm);
+#if defined(CONFIG_PRODUCT_ANYPLAY_CUBE) && CONFIG_LED_RGB_GPIO >= 0
+  portENTER_CRITICAL(&s_logo_mux);
+  logo_delay_configure(&s_logo_delay, settings_get_audio_sync_offset_ms());
+  bool delayed = s_logo_delay.delay_ms > 0;
+  if (delayed)
+    logo_delay_push(&s_logo_delay, now, norm, bass_ratio);
+  portEXIT_CRITICAL(&s_logo_mux);
+  if (!delayed)
+    rgb_led_set_vu(norm, bass_ratio);
+#else
   rgb_led_set_vu(norm, bass_ratio);
+#endif
 }
 
 // ============================================================================
@@ -673,6 +815,10 @@ void led_init(void) {
   if (settings_get_led_brightness(&saved) == ESP_OK) {
     s_user_brightness = saved;
   }
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+  if (settings_get_indicator_brightness(&saved) == ESP_OK)
+    s_indicator_brightness = saved;
+#endif
   uint8_t limit = (uint16_t)s_runtime_limit * 255 / 100;
   s_brightness = s_user_brightness < limit ? s_user_brightness : limit;
 
@@ -741,6 +887,19 @@ esp_err_t led_set_brightness(uint8_t brightness) {
 uint8_t led_get_brightness(void) {
   return s_user_brightness;
 }
+
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+esp_err_t led_set_indicator_brightness(uint8_t brightness) {
+  esp_err_t err = settings_set_indicator_brightness(brightness);
+  if (err == ESP_OK)
+    s_indicator_brightness = brightness;
+  return err;
+}
+
+uint8_t led_get_indicator_brightness(void) {
+  return s_indicator_brightness;
+}
+#endif
 
 void led_set_runtime_limit_percent(uint8_t percent) {
   if (percent > 100)

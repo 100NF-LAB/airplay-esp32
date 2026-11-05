@@ -15,26 +15,27 @@ static const char *TAG = "settings";
 #ifdef CONFIG_BT_A2DP_ENABLE
 #define NVS_KEY_BT_VOLUME "bt_vol"
 #endif
-#define NVS_KEY_WIFI_SSID          "wifi_ssid"
-#define NVS_KEY_WIFI_PASSWORD      "wifi_pass"
-#define NVS_KEY_DEVICE_NAME        "device_name"
-#define NVS_KEY_EQ_GAINS           "eq_gains"
-#define NVS_KEY_LED_BRIGHTNESS     "led_bright"
-#define NVS_KEY_DISPLAY_SLEEP      "disp_sleep"
-#define NVS_KEY_DISPLAY_SLEEP_PLAY "disp_slp_play"
-#define NVS_KEY_BT_MEDIA_DISPLAY   "bt_media_ui"
-#define NVS_KEY_VOL_PROTECT        "vol_protect"
-#define NVS_KEY_TITLE_MODE         "title_mode"
-#define NVS_KEY_CHANNEL_MODE       "chan_mode"
-#define NVS_KEY_AUDIO_SYNC         "audio_sync_ms"
-#define NVS_KEY_SUB_OFFSET         "sub_off"
-#define NVS_KEY_SUB_XOVER          "sub_xo"
-#define NVS_KEY_SUB_EQ             "sub_eq"
-#define NVS_KEY_BIAMP_XOVER        "ba_xo"
-#define NVS_KEY_BIAMP_SWAP         "ba_swap"
-#define NVS_KEY_BIAMP_EQ           "ba_eq"
-#define NVS_KEY_DUAL_MODE          "dual_mode"
-#define NVS_KEY_LANGUAGE           "ui_lang"
+#define NVS_KEY_WIFI_SSID            "wifi_ssid"
+#define NVS_KEY_WIFI_PASSWORD        "wifi_pass"
+#define NVS_KEY_DEVICE_NAME          "device_name"
+#define NVS_KEY_EQ_GAINS             "eq_gains"
+#define NVS_KEY_LED_BRIGHTNESS       "led_bright"
+#define NVS_KEY_INDICATOR_BRIGHTNESS "ind_bright"
+#define NVS_KEY_DISPLAY_SLEEP        "disp_sleep"
+#define NVS_KEY_DISPLAY_SLEEP_PLAY   "disp_slp_play"
+#define NVS_KEY_BT_MEDIA_DISPLAY     "bt_media_ui"
+#define NVS_KEY_VOL_PROTECT          "vol_protect"
+#define NVS_KEY_TITLE_MODE           "title_mode"
+#define NVS_KEY_CHANNEL_MODE         "chan_mode"
+#define NVS_KEY_AUDIO_SYNC           "audio_sync_ms"
+#define NVS_KEY_SUB_OFFSET           "sub_off"
+#define NVS_KEY_SUB_XOVER            "sub_xo"
+#define NVS_KEY_SUB_EQ               "sub_eq"
+#define NVS_KEY_BIAMP_XOVER          "ba_xo"
+#define NVS_KEY_BIAMP_SWAP           "ba_swap"
+#define NVS_KEY_BIAMP_EQ             "ba_eq"
+#define NVS_KEY_DUAL_MODE            "dual_mode"
+#define NVS_KEY_LANGUAGE             "ui_lang"
 
 #define MAX_WIFI_SSID_LEN     32
 #define MAX_WIFI_PASSWORD_LEN 64
@@ -414,6 +415,35 @@ esp_err_t settings_set_led_brightness(uint8_t brightness) {
   }
   return err;
 }
+
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+esp_err_t settings_get_indicator_brightness(uint8_t *brightness) {
+  if (!brightness)
+    return ESP_ERR_INVALID_ARG;
+  *brightness = SETTINGS_DEFAULT_INDICATOR_BRIGHTNESS;
+  nvs_handle_t nvs;
+  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READONLY, &nvs);
+  if (err == ESP_ERR_NVS_NOT_FOUND)
+    return ESP_OK;
+  if (err != ESP_OK)
+    return err;
+  err = nvs_get_u8(nvs, NVS_KEY_INDICATOR_BRIGHTNESS, brightness);
+  nvs_close(nvs);
+  return err == ESP_ERR_NVS_NOT_FOUND ? ESP_OK : err;
+}
+
+esp_err_t settings_set_indicator_brightness(uint8_t brightness) {
+  nvs_handle_t nvs;
+  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs);
+  if (err != ESP_OK)
+    return err;
+  err = nvs_set_u8(nvs, NVS_KEY_INDICATOR_BRIGHTNESS, brightness);
+  if (err == ESP_OK)
+    err = nvs_commit(nvs);
+  nvs_close(nvs);
+  return err;
+}
+#endif
 
 /* ================================================================== */
 /*  Display sleep timeouts (standby vs playing)                        */

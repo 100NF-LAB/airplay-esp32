@@ -27,6 +27,9 @@ void wifi_get_mac_str(char *mac_str, size_t len);
  * Check if WiFi STA is connected
  */
 bool wifi_is_connected(void);
+/* Setup AP is the current user-facing mode, including retry-backoff fallback.
+ */
+bool wifi_is_setup_mode(void);
 
 /**
  * Get current IP address as string

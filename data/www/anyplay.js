@@ -17,27 +17,76 @@ var audioSyncLoaded=false,audioSyncSaving=false;
 async function loadAudioSync(){
   var input=btEl('audio-sync-offset'),save=btEl('audio-sync-save'),reset=btEl('audio-sync-reset');
   input.disabled=true;save.disabled=true;reset.disabled=true;audioSyncLoaded=false;
+  btEl('logo-delay-value').textContent='—';
   try{var d=await btFetch('/api/audio/sync');
     if(!d.success||!Number.isInteger(d.offset_ms))throw new Error(d.error||'Invalid audio sync response');
     input.min=d.min_ms==null?-1000:d.min_ms;input.max=d.max_ms==null?1000:d.max_ms;input.value=d.offset_ms;
+    btEl('logo-delay-value').textContent=Math.abs(d.offset_ms)+' ms';
     audioSyncLoaded=true;btMarkSaved(input);btEl('audio-sync-msg').replaceChildren();}
   catch(e){msg('audio-sync-msg',btCopy('audio_sync_load_failed','无法读取播放时间偏移，请重试。','Could not load the playback offset. Try again.'),'err');console.warn(e);
     var retry=document.createElement('button');retry.type='button';retry.className='btn btn-secondary';retry.setAttribute('data-i18n','btn_retry');
     retry.textContent=btCopy('btn_retry','重试','Retry');retry.onclick=loadAudioSync;btEl('audio-sync-msg').appendChild(retry);}
-  finally{input.disabled=!audioSyncLoaded;save.disabled=!audioSyncLoaded;reset.disabled=!audioSyncLoaded;}}
+  finally{input.disabled=!audioSyncLoaded||audioCalibrationBusy;save.disabled=!audioSyncLoaded||audioCalibrationBusy;reset.disabled=!audioSyncLoaded||audioCalibrationBusy;}}
 async function saveAudioSync(){
-  if(!audioSyncLoaded||audioSyncSaving)return;
+  if(!audioSyncLoaded||audioSyncSaving||audioCalibrationBusy)return;
   var input=document.getElementById('audio-sync-offset');var value=Number(input.value);
   if(!input.value.trim()||!Number.isInteger(value)||!input.checkValidity()){
     msg('audio-sync-msg',btCopy('audio_sync_invalid','请输入 −1000 至 1000 之间的整数。','Enter a whole number from −1000 to 1000.'),'err');return;}
   var save=document.getElementById('audio-sync-save');var reset=document.getElementById('audio-sync-reset');
   save.disabled=true;reset.disabled=true;input.disabled=true;audioSyncSaving=true;
   try{var r=await fetch('/api/audio/sync',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({offset_ms:value})});
-    var d=await r.json();if(r.ok&&d.success){input.value=d.offset_ms;btMarkSaved(input);msg('audio-sync-msg',btCopy('audio_sync_applied','已保存并生效','Saved and applied'),'ok');}
+    var d=await r.json();if(r.ok&&d.success){input.value=d.offset_ms;btEl('logo-delay-value').textContent=Math.abs(d.offset_ms)+' ms';btMarkSaved(input);msg('audio-sync-msg',btCopy('audio_sync_applied','已保存并生效','Saved and applied'),'ok');}
     else{console.warn('audio.sync',d.error);msg('audio-sync-msg',btCopy('audio_sync_save_failed','保存失败，请重试。','Could not save. Try again.'),'err');}}
   catch(e){msg('audio-sync-msg',btCopy('audio_sync_save_failed','保存失败，请重试。','Could not save. Try again.'),'err');console.error(e);}
   finally{save.disabled=false;reset.disabled=false;input.disabled=false;audioSyncSaving=false;}}
 function resetAudioSync(){document.getElementById('audio-sync-offset').value=0;return saveAudioSync();}
+
+var audioCalibrationBusy=false,audioCalibrationTimer=null;
+function calibrationError(code){
+  var messages={
+    BT_NOT_READY:['请先连接蓝牙音箱。','Connect a Bluetooth speaker first.'],
+    BT_CHANGED:['蓝牙连接已变化，请重新校准。','Bluetooth connection changed. Calibrate again.'],
+    OUTPUT_MUTED:['请解除静音并提高音箱音量后重试。','Unmute and raise the speaker volume, then try again.'],
+    AUDIO_BUSY_OR_OFFLINE:['请先连接 Wi-Fi，并断开 AirPlay 后重试。','Connect Wi-Fi and disconnect AirPlay, then try again.'],
+    TEST_SOUND_NOT_DETECTED:['未清晰录到测试音。请将音箱靠近麦克风、适当提高音量并保持安静。原偏移未修改。','Test sound was not clear. Move the speaker closer, raise its volume, and keep quiet. The previous offset is unchanged.'],
+    MEASUREMENTS_INCONSISTENT:['三次测量不一致，请保持安静后重试。原偏移未修改。','Measurements differed. Keep quiet and retry. The previous offset is unchanged.'],
+    CANCELLED:['校准已中止，原偏移未修改。','Calibration stopped. The previous offset is unchanged.'],
+    MIC_INIT_FAILED:['麦克风初始化失败，请检查接线后重试。','Microphone initialization failed. Check its wiring and retry.'],
+    MIC_READ_FAILED:['麦克风采集失败，请检查接线后重试。','Microphone capture failed. Check its wiring and retry.'],
+    BLUETOOTH_OUTPUT_REQUIRED:['请先切换至蓝牙输出。','Switch to Bluetooth output first.']
+  };
+  var pair=messages[code]||['校准失败，请重试。原偏移未修改。','Calibration failed. Retry. The previous offset is unchanged.'];
+  return typeof cur!=='undefined'&&cur==='en'?pair[1]:pair[0];
+}
+function setCalibrationBusy(value){
+  audioCalibrationBusy=value;
+  ['audio-calibrate','audio-sync-save','audio-sync-reset','audio-sync-offset'].forEach(function(id){var el=btEl(id);if(el)el.disabled=value||!audioSyncLoaded;});
+}
+async function pollAudioCalibration(){
+  clearTimeout(audioCalibrationTimer);
+  try{
+    var result=await btFetch('/api/audio/calibration');
+    setCalibrationBusy(result.active);
+    if(result.active){
+      var phases={warming_up:['正在准备音箱…','Preparing speaker…'],measuring:['正在播放测试音并测量…','Playing test sounds and measuring…'],analysing:['正在分析录音…','Analysing recording…']};
+      var label=phases[result.state]||['正在启动校准…','Starting calibration…'];
+      msg('audio-calibration-msg',typeof cur!=='undefined'&&cur==='en'?label[1]:label[0],'');
+      audioCalibrationTimer=setTimeout(pollAudioCalibration,700);
+    }else if(result.state==='done'){
+      await loadAudioSync();
+      msg('audio-calibration-msg',(typeof cur!=='undefined'&&cur==='en'?'Calibrated and saved: ':'校准完成，已保存：')+result.offset_ms+' ms','ok');
+    }else if(result.state==='failed')msg('audio-calibration-msg',calibrationError(result.error),'err');
+  }catch(e){
+    msg('audio-calibration-msg',typeof cur!=='undefined'&&cur==='en'?'Could not read calibration status. Reconnecting…':'暂时无法读取校准状态，正在重连…','err');
+    audioCalibrationTimer=setTimeout(pollAudioCalibration,2000);
+  }
+}
+async function startAudioCalibration(){
+  if(audioCalibrationBusy)return;
+  setCalibrationBusy(true);
+  try{await btFetch('/api/audio/calibration',{});await pollAudioCalibration();}
+  catch(e){setCalibrationBusy(false);msg('audio-calibration-msg',calibrationError(e.message),'err');}
+}
 
 /* The Bluetooth panel uses cached HTTP polling; sharing the log WebSocket
    would mix JSON state with plaintext ESP logs. All remote strings use DOM text. */
@@ -224,7 +273,7 @@ window.initAnyPlayCube=function(){
   document.querySelectorAll('[data-bt-online]').forEach(function(control){control.disabled=true;});
   document.addEventListener('visibilitychange',btRequestPoll);
   setInterval(btUpdateCountdown,250);
-  loadAudioSync();btRequestPoll();
+  loadAudioSync().then(function(){if(btEl('audio-calibrate'))pollAudioCalibration();});btRequestPoll();
 };
 
 window.onAnyPlayCubeLangChange=function(){

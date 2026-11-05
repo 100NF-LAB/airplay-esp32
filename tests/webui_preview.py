@@ -62,9 +62,10 @@ def main():
              "output": {"auto_usb": True, "active_output": "bluetooth", "transitioning": False,
                         "usb": {"connected": False, "compatible": False, "name": "", "rate": 0, "error": None}}}
     values_by_route = {
-        "/api/led/brightness": {"brightness": 128},
+        "/api/led/brightness": {"brightness": 255, "indicator_brightness": 38},
         "/api/audio/channel": {"mode": 0, "locked": dsp},
         "/api/audio/sync": {"offset_ms": -200, "min_ms": -1000, "max_ms": 1000},
+        "/api/audio/calibration": {"state": "idle", "active": False, "error": ""},
         "/api/audio/volume_protection": {"percent": 70},
         "/api/display/sleep": {"standby": 60, "playing": -1},
         "/api/display/title_mode": {"mode": "model"},

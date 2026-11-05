@@ -76,7 +76,7 @@ async function verifyProduct(product, capabilities) {
     t: key => key,
     fetch: async (url, options) => {
       assert(new Set(['/product-manifest.json', '/api/system/info', '/api/led/brightness',
-        '/api/audio/channel', '/api/audio/dual', '/api/audio/sync', '/api/bt/status',
+        '/api/audio/channel', '/api/audio/dual', '/api/audio/sync', '/api/audio/calibration', '/api/bt/status',
         '/api/audio/volume_protection', '/api/display/sleep', '/api/display/title_mode',
         '/api/bt/media_display', '/api/ota/update', '/api/device/name-follow', '/api/bt/devices?type=discovered', '/api/bt/devices?type=bonded']).has(url), `Unexpected API: ${url}`);
       requests.push({ url, options });
@@ -95,6 +95,8 @@ async function verifyProduct(product, capabilities) {
       };
       if (url === '/api/audio/channel') Object.assign(data, { mode: 0, dsp: false });
       if (url === '/api/audio/sync') Object.assign(data, { offset_ms: -200 });
+      if (url === '/api/led/brightness') Object.assign(data, { brightness: 255, indicator_brightness: 38 });
+      if (url === '/api/audio/calibration') Object.assign(data, { state: 'idle', active: false });
       if (url === '/api/device/name-follow') Object.assign(data, { enabled: false, name: 'My speaker', connected: false, speaker_name: null, synced: false, advertised: true });
       if (url === '/api/bt/status') Object.assign(data, { enabled: true, online: false, settings: {} });
       if (url === '/api/audio/volume_protection') Object.assign(data, { percent: 70 });
@@ -121,6 +123,17 @@ async function verifyProduct(product, capabilities) {
   assert.equal(elements.get('cube-codec-card').hidden, product !== 'anyplay-cube');
   assert.equal(elements.get('cube-volume-card').hidden, product !== 'anyplay-cube');
   assert.equal(elements.get('name-follow-group').hidden, product !== 'anyplay-cube');
+  assert.equal(elements.get('indicator-brightness-group').hidden, product !== 'anyplay-cube');
+  assert.equal(elements.get('led-brightness').value, 255);
+  if (product === 'anyplay-cube') {
+    assert.equal(elements.get('indicator-brightness').value, 38);
+    assert.equal(elements.get('indicator-pct').textContent, '15%');
+    assert.equal(elements.get('led-brightness-label').textContent, 'lbl_logo_brightness');
+    elements.get('indicator-brightness').value = '128';
+    await context.saveIndicatorBrightness();
+    assert.equal(JSON.parse(requests.at(-1).options.body).indicator_brightness, 128);
+    assert.equal(elements.get('led-brightness').value, 255);
+  }
   assert.equal(urls.includes('/api/device/name-follow'), product === 'anyplay-cube');
   assert.equal(elements.get('volume-protection-card').hidden, product !== 'dspbox-pro');
   assert.equal(elements.get('display-sleep-group').hidden, product !== 'dspbox-pro');

@@ -27,6 +27,11 @@ static EventGroupHandle_t s_wifi_event_group;
 #define AP_REENABLE_THRESHOLD 5
 
 static int s_retry_num = 0;
+
+bool wifi_is_setup_mode(void) {
+  return !settings_has_wifi_credentials() ||
+         s_retry_num >= AP_REENABLE_THRESHOLD;
+}
 static esp_netif_t *s_sta_netif = NULL;
 static esp_netif_t *s_ap_netif = NULL;
 static bool s_wifi_initialized = false;

@@ -12,6 +12,7 @@
 #endif
 #ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
 #include "software_eq.h"
+#include "calibration.h"
 #endif
 #include "driver/i2s_std.h"
 #include "driver/gpio.h"
@@ -323,20 +324,36 @@ static void playback_task(void *arg) {
     }
 #endif
     size_t samples = audio_receiver_read(pcm, FRAME_SAMPLES + 1);
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+    bool calibration_pcm =
+        cube_calibration_fill(pcm, FRAME_SAMPLES, playback_rate, samples > 0);
+    if (calibration_pcm)
+      samples = FRAME_SAMPLES;
+#endif
     if (samples > 0) {
       int16_t *play_buf = pcm;
       size_t play_samples = samples;
-      if (audio_resample_is_active()) {
+      if (
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+          !calibration_pcm &&
+#endif
+          audio_resample_is_active()) {
         play_samples = audio_resample_process(pcm, samples, resample_buf,
                                               MAX_RESAMPLE_FRAMES);
         play_buf = resample_buf;
       }
 #ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
-      software_eq_process(play_buf, play_samples);
+      if (!calibration_pcm)
+        software_eq_process(play_buf, play_samples);
+      // Analyze before volume so the logo keeps its color/brightness response
+      // when software volume changes. Silence still turns the logo off.
+      led_audio_feed(play_buf, play_samples);
 #endif
       apply_volume(play_buf, play_samples * 2);
       apply_channel_mode(play_buf, play_samples);
+#ifndef CONFIG_PRODUCT_ANYPLAY_CUBE
       led_audio_feed(play_buf, play_samples);
+#endif
 #ifdef CONFIG_ANYPLAY_CUBE_USB_HOST
       if (output_route_is_usb()) {
         if (usb_host_output_write(play_buf, play_samples * 4, 20) != ESP_OK) {
@@ -351,6 +368,14 @@ static void playback_task(void *arg) {
         }
         taskYIELD();
         continue;
+      }
+#endif
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+      if (calibration_pcm) {
+        int64_t now;
+        uint32_t pipeline;
+        audio_output_get_pipeline_us(&now, &pipeline);
+        cube_calibration_output_mark(now + pipeline);
       }
 #endif
       if (i2s_channel_write(tx_handle, play_buf,
@@ -402,6 +427,9 @@ static void playback_task(void *arg) {
   // No writer remains; auto_clear drains the old DMA data to silence. The
   // coordinator still observes its drain guard before changing modes.
   product_output_report_q15(0);
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+  cube_calibration_output_ready(false);
+#endif
   playback_task_handle = NULL;
   vTaskDelete(NULL);
 }
@@ -424,7 +452,11 @@ esp_err_t audio_output_init(void) {
   push_channel_mode_to_dsp(channel_mode);
 
   i2s_chan_config_t chan_cfg =
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+      I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_1, I2S_ROLE_MASTER);
+#else
       I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
+#endif
   chan_cfg.dma_desc_num = I2S_DMA_DESC_NUM;
   chan_cfg.dma_frame_num = I2S_DMA_FRAME_NUM;
   // Zero each DMA descriptor after it is sent.  Without this, a writer
@@ -536,6 +568,9 @@ void audio_output_start(void) {
     output_route_set_playback_active(false);
 #endif
   }
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+  cube_calibration_output_ready(created == pdPASS);
+#endif
 }
 
 void audio_output_stop(void) {

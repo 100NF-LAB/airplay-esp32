@@ -187,8 +187,12 @@
 <div class='form-group' style='margin-top:18px'><label for='audio-sync-offset'><span data-i18n='audio_sync_label'>Audio Sync Offset (ms)</span></label>
 <input type='number' id='audio-sync-offset' min='-1000' max='1000' step='1' value='0' aria-describedby='audio-sync-help'>
 <p id='audio-sync-help' class='hint'><span data-i18n='audio_sync_help'>Positive values play later; negative values play earlier. </span></p></div>
+<p class='hint'><span data-i18n='logo_delay_label'>LOGO effect delay (absolute offset): </span><span id='logo-delay-value'>—</span></p>
 <button class='btn btn-secondary' id='audio-sync-save' onclick='saveAudioSync()'><span data-i18n='audio_sync_save'>Save Sync Offset</span></button>
 <button class='btn btn-secondary' id='audio-sync-reset' onclick='resetAudioSync()'><span data-i18n='audio_sync_reset'>Reset to 0</span></button>
+<p class='hint' data-i18n='calibration_help'>Disconnect AirPlay, place the speaker near the microphone, and keep the room quiet. Three short test sounds will play.</p>
+<button class='btn btn-primary' id='audio-calibrate' onclick='startAudioCalibration()' data-i18n='calibration_start'>Auto calibrate</button>
+<div id='audio-calibration-msg' role='status'></div>
 <div id='audio-sync-msg' role='status'></div>
 </div><section class='card setting-section' id='cube-codec-card' hidden><h2 data-i18n='card_audio_codec'>Bluetooth audio</h2>
 <div class='info-grid'><div class='info-item'><label><span data-i18n='anyplay_5'>Negotiated codec / bitrate</span></label><span id='bt-codec-status'>-</span></div></div><div class='form-group'><label for='bt-codec'><span data-i18n='anyplay_21'>Output codec</span></label><select id='bt-codec' onchange='btMarkSettingsDirty()'><option value='sbc'>SBC</option><option value='aac'>AAC-LC</option><option value='auto'>Auto</option></select></div>
@@ -236,10 +240,13 @@
 <p id='hostname-conflict' class='msg err' hidden></p>
 <p id='hostname-unavailable' class='msg info' hidden data-i18n='hostname_unavailable'>Local address unavailable. Use the device IP address.</p>
 <div id='hostname-pending' class='pending-change' hidden><strong data-i18n='hostname_saved_restart'>Saved. Restart to apply.</strong><button type='button' class='btn btn-secondary' onclick='restart()' data-i18n='btn_restart_now'>Restart now</button></div>
-</section><section class='card setting-section' id='indicator-card'><h2 data-i18n='card_indicator'>Indicator</h2>
-<div class='form-group' style='margin-top:18px'><label class='label' for='led-brightness' data-i18n='lbl_led_brightness'>LED Brightness</label>
+</section><section class='card' id='indicator-card'><h2 data-i18n='card_indicator'>Indicator</h2>
+<div class='setting-section'><div class='form-group' style='margin-top:18px'><label class='label' id='led-brightness-label' for='led-brightness' data-i18n='lbl_led_brightness'>LED Brightness</label>
 <div class='slider-row'><input type='range' id='led-brightness' min='0' max='255' value='128' oninput='document.getElementById("led-pct").textContent=Math.round(this.value/255*100)+"%"'>
-<span id='led-pct'>50%</span></div></div><button class='btn btn-primary' onclick='saveBrightness()' data-i18n='btn_save_brightness'>Save brightness</button><div id='brightness-msg'></div>
+<span id='led-pct'>50%</span></div></div><button class='btn btn-primary' onclick='saveBrightness()' data-i18n='btn_save_brightness'>Save brightness</button><div id='brightness-msg'></div></div>
+<div class='setting-section' id='indicator-brightness-group' hidden><div class='form-group'><label class='label' for='indicator-brightness' data-i18n='lbl_led_brightness'>Maximum indicator brightness</label>
+<div class='slider-row'><input type='range' id='indicator-brightness' min='0' max='255' value='38' oninput='document.getElementById("indicator-pct").textContent=Math.round(this.value/255*100)+"%"'>
+<span id='indicator-pct'>15%</span></div></div><button class='btn btn-primary' onclick='saveIndicatorBrightness()' data-i18n='btn_save_brightness'>Save brightness</button><div id='indicator-brightness-msg'></div></div>
 </section>
 <section class='card' id='screen-card' hidden><h2 data-i18n='card_screen'>Screen</h2>
 <div id='display-sleep-group' hidden><div class='setting-section'>
@@ -385,7 +392,7 @@ function initSettingsTracking(){
   window.addEventListener('beforeunload',function(event){if(document.querySelector('[data-unsaved]')){event.preventDefault();event.returnValue='';}});
 }
 function guardSettingSaves(){
-  var sections={saveName:'dev-name',saveNameFollow:'name-follow-enabled',saveBrightness:'led-brightness',saveChannel:'chan-mode',saveDual:'dual-mode',saveVolProtect:'vol-protect',saveDisplaySleep:'display-sleep-standby',saveDisplayTitle:'display-title',saveBtMediaDisplay:'bt-media-display'};
+  var sections={saveName:'dev-name',saveNameFollow:'name-follow-enabled',saveBrightness:'led-brightness',saveIndicatorBrightness:'indicator-brightness',saveChannel:'chan-mode',saveDual:'dual-mode',saveVolProtect:'vol-protect',saveDisplaySleep:'display-sleep-standby',saveDisplayTitle:'display-title',saveBtMediaDisplay:'bt-media-display'};
   Object.keys(sections).forEach(function(name){
     var action=window[name];
     window[name]=async function(){
@@ -524,6 +531,17 @@ async function saveBrightness(){
   try{var r=await fetch('/api/led/brightness',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({brightness:v})});
     var d=await r.json();if(r.ok&&d.success){msg('brightness-msg',t('msg_saved'),'ok');}else{msg('brightness-msg',t('msg_error'),'err');}}
   catch(e){msg('brightness-msg',t('msg_error'),'err');}}
+async function loadIndicatorBrightness(){
+  return loadSetting('indicator-brightness','indicator-brightness-msg','/api/led/brightness',function(d){
+    if(!Number.isInteger(d.indicator_brightness))throw new Error('Indicator brightness unavailable');
+    document.getElementById('indicator-brightness').value=d.indicator_brightness;
+    document.getElementById('indicator-pct').textContent=Math.round(d.indicator_brightness/255*100)+'%';
+  },loadIndicatorBrightness);}
+async function saveIndicatorBrightness(){
+  var v=Number.parseInt(document.getElementById('indicator-brightness').value,10);
+  try{var r=await fetch('/api/led/brightness',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({indicator_brightness:v})});
+    var d=await r.json();if(r.ok&&d.success){msg('indicator-brightness-msg',t('msg_saved'),'ok');}else{msg('indicator-brightness-msg',t('msg_error'),'err');}}
+  catch(e){msg('indicator-brightness-msg',t('msg_error'),'err');}}
 async function loadVolProtect(){
   return loadSetting('vol-protect','vol-protect-msg','/api/audio/volume_protection',function(d){
     document.getElementById('vol-protect').value=d.percent;document.getElementById('vol-protect-pct').textContent=d.percent+'%';
@@ -848,6 +866,10 @@ async function initProductFeatures(){
   if(!await verifyProductAssets())return;
   setLocalAccessEnabled(window.WEBUI_SCHEMA===3);
   var c=window.PRODUCT_CAPABILITIES||{};
+  document.getElementById('indicator-brightness-group').hidden=!c.bt_transmitter;
+  var brightnessLabel=document.getElementById('led-brightness-label'),brightnessKey=c.bt_transmitter?'lbl_logo_brightness':'lbl_led_brightness';
+  brightnessLabel.setAttribute('data-i18n',brightnessKey);brightnessLabel.textContent=t(brightnessKey);
+  if(c.bt_transmitter)await loadIndicatorBrightness();
   document.getElementById('tab-bt').hidden=!c.bt_transmitter;
   document.getElementById('bt-card').hidden=!c.bt_transmitter;
   ['cube-volume-card','cube-codec-card','cube-diagnostics-card'].forEach(function(id){document.getElementById(id).hidden=!c.bt_transmitter;});

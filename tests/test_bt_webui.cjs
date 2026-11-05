@@ -212,6 +212,7 @@ async function run() {
   context.btFetch = async () => { throw new Error('Offset unavailable'); };
   await context.loadAudioSync();
   assert.equal(el('audio-sync-offset').disabled, true);
+  assert.equal(el('logo-delay-value').textContent, '—');
   assert.equal(el('audio-sync-save').disabled, true);
   assert.equal(el('audio-sync-reset').disabled, true);
   assert.equal(el('audio-sync-msg').children.at(-1).tagName, 'button');
@@ -219,8 +220,23 @@ async function run() {
   context.btFetch = async () => ({success: true, offset_ms: -200, min_ms: -1000, max_ms: 1000});
   await context.loadAudioSync();
   assert.equal(el('audio-sync-offset').value, -200);
+  assert.equal(el('logo-delay-value').textContent, '200 ms');
   assert.equal(el('audio-sync-save').disabled, false);
   assert(savedControls.includes(el('audio-sync-offset')));
+  for (const offset of [250, -250, 0]) {
+    el('audio-sync-offset').value = String(offset);
+    context.fetch = async (url, options) => {
+      assert.equal(url, '/api/audio/sync');
+      assert.equal(JSON.parse(options.body).offset_ms, offset);
+      return {ok: true, json: async () => ({success: true, offset_ms: offset})};
+    };
+    await context.saveAudioSync();
+    assert.equal(el('logo-delay-value').textContent, Math.abs(offset) + ' ms');
+  }
+  el('audio-sync-offset').value = '-400';
+  context.fetch = async () => ({ok: false, json: async () => ({success: false})});
+  await context.saveAudioSync();
+  assert.equal(el('logo-delay-value').textContent, '0 ms', 'Failed save preserves applied delay');
   console.log('Bluetooth WebUI tests passed: safe text, schema, pairing, settings, operations, poll timing');
 }
 run().catch(error => { console.error(error); process.exitCode = 1; });

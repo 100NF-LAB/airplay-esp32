@@ -2,6 +2,9 @@
 #include "audio_receiver.h"
 #include "buttons.h"
 #include "product_runtime.h"
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+#include "indicators.h"
+#endif
 #if defined(CONFIG_PRODUCT_ANYPLAY_CUBE) || defined(CONFIG_PRODUCT_DSPBOX_PRO)
 #include "device_time.h"
 #include "night_mode.h"
@@ -250,6 +253,9 @@ void app_main(void) {
   }
   ESP_ERROR_CHECK(ret);
   ESP_ERROR_CHECK(settings_init());
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+  led_init();
+#endif
   esp_err_t hostname_err = hostname_init();
   if (hostname_err != ESP_OK) {
     ESP_LOGW(TAG, "Using fallback hostname after settings error: %s",
@@ -304,7 +310,9 @@ void app_main(void) {
   spiffs_storage_init();
   log_stream_init();
   ESP_ERROR_CHECK(playback_control_init());
+#ifndef CONFIG_PRODUCT_ANYPLAY_CUBE
   led_init();
+#endif
 #if defined(CONFIG_PRODUCT_ANYPLAY_CUBE) || defined(CONFIG_PRODUCT_DSPBOX_PRO)
   esp_err_t time_err = device_time_init();
   if (time_err != ESP_OK) {
@@ -414,6 +422,9 @@ void app_main(void) {
   if (connected) {
     start_airplay_services();
   }
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+  cube_indicators_set_boot_complete();
+#endif
 
 #ifdef CONFIG_BT_A2DP_ENABLE
   // Initialize Bluetooth A2DP Sink

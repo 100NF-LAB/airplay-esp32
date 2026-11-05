@@ -5,6 +5,8 @@
 #include "bt_output_policy.h"
 #include "name_follow.h"
 #include "software_eq.h"
+#include "calibration.h"
+#include "driver/gpio.h"
 #endif
 #ifdef CONFIG_ANYPLAY_CUBE_USB_HOST
 #include "output_route.h"
@@ -18,6 +20,22 @@
 
 esp_err_t product_runtime_init(void) {
 #if defined(CONFIG_PRODUCT_ANYPLAY_CUBE)
+  /* Release external EN/BOOT. Open drain never drives against WROOM USB
+   * programmer controls. The separate UART2 TX9/RX10 stays high impedance
+   * until a future explicit programming/logging operation owns that port. */
+  gpio_set_level(GPIO_NUM_15, 1);
+  gpio_set_level(GPIO_NUM_16, 1);
+  gpio_config_t control = {
+      .pin_bit_mask = (1ULL << 15) | (1ULL << 16),
+      .mode = GPIO_MODE_OUTPUT_OD,
+      .pull_up_en = GPIO_PULLUP_DISABLE,
+      .pull_down_en = GPIO_PULLDOWN_DISABLE,
+      .intr_type = GPIO_INTR_DISABLE,
+  };
+  esp_err_t gpio_err = gpio_config(&control);
+  if (gpio_err != ESP_OK)
+    return gpio_err;
+  cube_calibration_init();
   esp_err_t err = software_eq_init();
   if (err != ESP_OK)
     return err;

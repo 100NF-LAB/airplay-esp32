@@ -47,5 +47,12 @@ esp_err_t led_set_brightness(uint8_t brightness);
  */
 uint8_t led_get_brightness(void);
 
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+/* On Cube the legacy brightness controls LOGO; status pixels are independent.
+ */
+esp_err_t led_set_indicator_brightness(uint8_t brightness);
+uint8_t led_get_indicator_brightness(void);
+#endif
+
 /* Temporary cap; does not overwrite the user's persisted brightness. */
 void led_set_runtime_limit_percent(uint8_t percent);

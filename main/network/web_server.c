@@ -29,6 +29,7 @@
 #include "name_follow.h"
 #include "name_follow_api.h"
 #include "software_eq_api.h"
+#include "calibration.h"
 #endif
 #ifdef CONFIG_ANYPLAY_CUBE_USB_HOST
 #include "output_route_api.h"
@@ -445,6 +446,10 @@ static esp_err_t device_name_handler(httpd_req_t *req) {
 static esp_err_t led_brightness_get_handler(httpd_req_t *req) {
   cJSON *json = cJSON_CreateObject();
   cJSON_AddNumberToObject(json, "brightness", led_get_brightness());
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+  cJSON_AddNumberToObject(json, "indicator_brightness",
+                          led_get_indicator_brightness());
+#endif
   cJSON_AddBoolToObject(json, "success", true);
   char *json_str = cJSON_Print(json);
   httpd_resp_set_type(req, "application/json");
@@ -471,6 +476,11 @@ static esp_err_t led_brightness_post_handler(httpd_req_t *req) {
 
   cJSON *response = cJSON_CreateObject();
   cJSON *val = cJSON_GetObjectItem(json, "brightness");
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+  bool indicator = !val;
+  if (indicator)
+    val = cJSON_GetObjectItem(json, "indicator_brightness");
+#endif
   if (val && cJSON_IsNumber(val)) {
     int b = (int)val->valuedouble;
     if (b < 0) {
@@ -479,7 +489,13 @@ static esp_err_t led_brightness_post_handler(httpd_req_t *req) {
     if (b > 255) {
       b = 255;
     }
-    esp_err_t err = led_set_brightness((uint8_t)b);
+    esp_err_t err;
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+    if (indicator)
+      err = led_set_indicator_brightness((uint8_t)b);
+    else
+#endif
+      err = led_set_brightness((uint8_t)b);
     if (err == ESP_OK) {
       cJSON_AddBoolToObject(response, "success", true);
     } else {
@@ -2219,6 +2235,7 @@ esp_err_t web_server_start(uint16_t port) {
   config.max_uri_handlers += 10; // cached Bluetooth, sync and product script
   config.max_uri_handlers += 2;  // name follow get/post
   config.max_uri_handlers += 5;  // software EQ page/JS/CSS/API
+  config.max_uri_handlers += 2;  // asynchronous acoustic calibration
 #endif
 #ifdef CONFIG_ANYPLAY_CUBE_USB_HOST
   config.max_uri_handlers += 2; // output API GET/POST
@@ -2470,6 +2487,12 @@ esp_err_t web_server_start(uint16_t port) {
       {.uri = "/api/audio/eq",
        .method = HTTP_POST,
        .handler = software_eq_api_post_handler},
+      {.uri = "/api/audio/calibration",
+       .method = HTTP_GET,
+       .handler = cube_calibration_get},
+      {.uri = "/api/audio/calibration",
+       .method = HTTP_POST,
+       .handler = cube_calibration_post},
 #ifdef CONFIG_ANYPLAY_CUBE_USB_HOST
       {.uri = "/api/audio/output",
        .method = HTTP_GET,
