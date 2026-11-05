@@ -44,6 +44,12 @@ static size_t written_lengths[64];
 static unsigned written_count;
 
 int64_t esp_timer_get_time(void) { return (int64_t)host_time * 1000; }
+esp_err_t esp_read_mac(uint8_t *mac, int type) {
+  assert(type == ESP_MAC_WIFI_STA);
+  const uint8_t host_mac[] = {0xb8, 0x1f, 0x3f, 0xaa, 0x72, 0xd4};
+  memcpy(mac, host_mac, sizeof(host_mac));
+  return ESP_OK;
+}
 esp_err_t settings_get_volume(float *db) { *db = -15.0f; return ESP_OK; }
 static bool named_connected;
 static char named_address[18], named_speaker[97];
@@ -99,6 +105,7 @@ static void reset_test(void) {
   reset_link("0123456789abcdef");
   host_time += 10000; written_count = 0;
   online = ready = initialized = true; boot_sync = false; next_id = 10;
+  identity_attempted = true; /* Identity sync has its own test below. */
   auto_connect = volume_sync = has_volume = false;
   manual_disconnect = sync_fault = gain_busy = volume_busy = gain_failed = false; gain_zero = true;
   stream_host = connect_host = 0;
@@ -485,6 +492,38 @@ static void test_night_physical_volume(void) {
   response("done","{\"reported_volume\":0,\"avrcp_connected\":true,\"absolute_volume_supported\":true}");
   assert(!volume_dirty && bt_output_policy_get_mode() == BT_OUTPUT_PHYSICAL);
 }
+static void test_source_identity(void) {
+  reset_test();
+  assert(!strcmp(source_name, "ANYPLAY-Cube-72D4"));
+  identity_attempted = false;
+  seed_cache(&active_config, "{\"active_valid\":true,\"config\":{\"device_name\":\"ESP32-A2DP\",\"codec\":{\"preference\":\"sbc\"}}}");
+  assert(sync_source_identity() && flow.identity && flow.active);
+  assert(flow_step() && flow.step == 2 && !ack); /* Already disconnected. */
+  assert(flow_step() && !strcmp(ack->cmd, "config.get"));
+  response("done", "{\"revision\":4,\"config\":{\"device_name\":\"ESP32-A2DP\",\"codec\":{\"preference\":\"sbc\"}}}");
+  assert(flow.step == 3 && flow_step());
+  const cJSON *patch = field(ack->args, "patch");
+  assert(!strcmp(str(patch, "device_name"), "ANYPLAY-Cube-72D4"));
+  assert(!field(patch, "i2s") && !field(field(patch, "codec"), "preference"));
+  response("done", "{\"revision\":5}");
+  assert(flow_step() && !strcmp(ack->cmd, "config.apply"));
+  response("done", "{}");
+  assert(flow_step() && !strcmp(str(ack->args, "view"), "active"));
+  response("done", "{\"revision\":5,\"active_valid\":true,\"config\":{\"device_name\":\"ANYPLAY-Cube-72D4\",\"codec\":{\"preference\":\"sbc\"}}}");
+  assert(flow_step() && !strcmp(ack->cmd, "config.save"));
+  response("done", "{}");
+  assert(flow_step() && !strcmp(str(ack->args, "view"), "saved"));
+  response("done", "{\"revision\":5,\"config\":{\"device_name\":\"ANYPLAY-Cube-72D4\"}}");
+  assert(!flow.active && !sync_source_identity());
+  identity_attempted = false;
+  assert(!sync_source_identity() && !flow.active); /* No repeated apply/save. */
+  reset_test(); identity_attempted = false;
+  seed_cache(&active_config, "{\"config\":{\"device_name\":\"old\"}}");
+  assert(sync_source_identity()); flow.step = 2; assert(flow_step());
+  response("done", "{\"revision\":3,\"config\":{\"device_name\":\"pending edit\"}}");
+  assert(!flow.active && !ack); /* Preserve somebody else's staged changes. */
+}
+
 int main(void) {
   assert(bt_uart_init() == ESP_OK);
   test_exact_frame_retry(); test_partial_crc_and_restart_handshake(); test_pairing_priority(); test_missing_completion_recovery();
@@ -499,5 +538,6 @@ int main(void) {
   test_track_metadata_bridge();
   test_connected_name_identity();
   test_night_physical_volume();
+  test_source_identity();
   puts("Bluetooth UART coordinator tests passed"); return 0;
 }

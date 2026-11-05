@@ -18,6 +18,9 @@
 #include "driver/gpio.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+#include "esp_mac.h"
+#endif
 #include "nvs.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -90,6 +93,7 @@ typedef struct {
 } intent_t;
 typedef struct {
   bool active;
+  bool identity;
   uint32_t host;
   int step;
   cJSON *settings;
@@ -118,6 +122,10 @@ static uint32_t rx_dropped, frame_errors, tx_retries;
 static unsigned connect_attempt, input_retries;
 static bool pairing_active, format_ok, input_fault, desired_previous;
 static bool volume_dirty = true, volume_busy, gain_busy, boot_sync;
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+static char source_name[33];
+static bool identity_attempted;
+#endif
 static uint32_t play_epoch; /* Lock-free callback intent counter. */
 static bool desired_playing;
 static bool output_enabled = true;
@@ -503,6 +511,9 @@ static void reset_link(const char *new_boot) {
   gain_failed = false;
   gain_busy = volume_busy = false;
   boot_sync = true;
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+  identity_attempted = false;
+#endif
   last_status = 0;
   next_connect = now_ms() + 1000;
   begin_handover();
@@ -723,6 +734,14 @@ static void finish_request(request_t *r, bool ok, const cJSON *result,
       flow_fail(error);
     else if (flow.active) {
       if (r->index == 2) {
+        /* A name update must not apply another client's pending settings. */
+        if (flow.identity &&
+            !cJSON_Compare(field(result, "config"),
+                           field(active_config.data, "config"), true)) {
+          flow_fail(NULL);
+          release_request(r);
+          return;
+        }
         flow.revision = num(result, "revision");
         flow.step = 3;
       } else if (r->index == 3) {
@@ -732,6 +751,13 @@ static void finish_request(request_t *r, bool ok, const cJSON *result,
         flow.step = 5;
       else if (r->index == 5) {
         update_config(result);
+        const cJSON *name = field(flow.settings, "device_name");
+        if (name && strcmp(str(field(result, "config"), "device_name"),
+                           name->valuestring)) {
+          flow_fail(NULL);
+          release_request(r);
+          return;
+        }
         flow.revision = num(result, "revision");
         flow.step = 6;
       } else if (r->index == 6)
@@ -739,17 +765,27 @@ static void finish_request(request_t *r, bool ok, const cJSON *result,
       else if (r->index == 7) {
         const cJSON *expected_codec = field(flow.settings, "codec");
         const cJSON *expected_rate = field(flow.settings, "aac_bitrate");
+        const cJSON *expected_name = field(flow.settings, "device_name");
         const cJSON *c = field(field(result, "config"), "codec");
         bool verified =
             (!expected_codec ||
              !strcmp(str(c, "preference"), expected_codec->valuestring)) &&
-            (!expected_rate ||
-             num(c, "aac_target_bps") == (uint32_t)expected_rate->valuedouble);
+            (!expected_rate || num(c, "aac_target_bps") ==
+                                   (uint32_t)expected_rate->valuedouble) &&
+            (!expected_name ||
+             !strcmp(str(field(result, "config"), "device_name"),
+                     expected_name->valuestring));
         if (!verified)
           flow_fail(NULL);
         else {
-          commit_local_settings(flow.settings);
-          esp_err_t e = persist_settings();
+          esp_err_t e = ESP_OK;
+          if (!flow.identity) {
+            commit_local_settings(flow.settings);
+            e = persist_settings();
+          } else {
+            ESP_LOGI(TAG, "Transmitter name applied and saved: %s",
+                     expected_name->valuestring);
+          }
           if (e == ESP_OK) {
             cJSON *s = settings_json();
             host_state(flow.host, "done", s, NULL);
@@ -1203,6 +1239,8 @@ static bool flow_step(void) {
       cJSON_AddItemToObject(c, "preference", cJSON_Duplicate(v, true));
     if ((v = field(flow.settings, "aac_bitrate")))
       cJSON_AddItemToObject(c, "aac_target_bps", cJSON_Duplicate(v, true));
+    if ((v = field(flow.settings, "device_name")))
+      cJSON_AddItemToObject(patch, "device_name", cJSON_Duplicate(v, true));
   } else if (step == 4) {
     cmd = "config.apply";
     args = one_number("expected_revision", flow.revision);
@@ -1220,6 +1258,26 @@ static bool flow_step(void) {
     send_request(make_request(cmd, args, CONFIG_FLOW, step, 0));
   return true;
 }
+
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+static bool sync_source_identity(void) {
+  if (identity_attempted || !source_name[0] || !active_config.data)
+    return false;
+  if (!strcmp(str(field(active_config.data, "config"), "device_name"),
+              source_name)) {
+    identity_attempted = true;
+    return false;
+  }
+  cJSON *settings = one_string("device_name", source_name);
+  if (!settings)
+    return false;
+  identity_attempted = true;
+  flow =
+      (config_flow_t){.active = true, .identity = true, .settings = settings};
+  begin_handover();
+  return true;
+}
+#endif
 
 static bool handle_volume(uint64_t at) {
   int32_t mdb = __atomic_load_n(&airplay_mdb, __ATOMIC_RELAXED);
@@ -1504,8 +1562,13 @@ static void coordinator(void *unused) {
                           request_exists("bt.scan.start");
           if (!dispatched && !boot_sync && !pairing_active && !scanning &&
               !flow.active) {
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+            if (sync_source_identity()) {
+              dispatched = true;
+            }
+#endif
             const char *peer = target_peer[0] ? target_peer : last_peer;
-            if (!connected() &&
+            if (!dispatched && !connected() &&
                 (target_peer[0] || (auto_connect && !manual_disconnect)) &&
                 peer[0] && !inhibit[0] && at >= next_connect &&
                 !request_exists("bt.connect") &&
@@ -1516,7 +1579,8 @@ static void coordinator(void *unused) {
                   make_request("bt.connect", one_string("address", peer),
                                NORMAL, 0, connect_host));
               connect_host = 0;
-            } else if (connected() && !request_exists("stream.start") &&
+            } else if (!dispatched && connected() &&
+                       !request_exists("stream.start") &&
                        !request_exists("stream.stop") &&
                        !request_exists("bt.disconnect")) {
               bool play = __atomic_load_n(&output_enabled, __ATOMIC_ACQUIRE) &&
@@ -1609,6 +1673,14 @@ static bool gpio_conflict(int pin) {
 esp_err_t bt_uart_init(void) {
   if (initialized)
     return ESP_OK;
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+  uint8_t mac[6];
+  esp_err_t identity_error = esp_read_mac(mac, ESP_MAC_WIFI_STA);
+  if (identity_error != ESP_OK)
+    return identity_error;
+  snprintf(source_name, sizeof(source_name), "ANYPLAY-Cube-%02X%02X", mac[4],
+           mac[5]);
+#endif
   if (CONFIG_BT_UART_TX_GPIO == CONFIG_BT_UART_RX_GPIO ||
       !GPIO_IS_VALID_OUTPUT_GPIO(CONFIG_BT_UART_TX_GPIO) ||
       !GPIO_IS_VALID_GPIO(CONFIG_BT_UART_RX_GPIO) ||
@@ -1900,6 +1972,9 @@ cJSON *bt_uart_get_cache(const char *kind, const char *key) {
     cJSON_AddBoolToObject(j, "ready", ready && !boot_sync);
     cJSON_AddStringToObject(j, "boot", boot);
     cJSON_AddStringToObject(j, "protocol", protocol);
+    cJSON_AddStringToObject(
+        j, "local_name",
+        str(field(active_config.data, "config"), "device_name"));
     cJSON_AddItemToObject(j, "settings", settings_json());
     cJSON_AddBoolToObject(
         j, "desired_playing",
