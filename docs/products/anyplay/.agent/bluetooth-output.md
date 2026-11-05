@@ -1,5 +1,8 @@
 > 本文供 Agent 查阅双板设计与原 AnyPlay 工程迁移参考。当前构建与升级步骤见[产品维护指南](../../.agent/maintenance.md)；文中的历史实机结果不代表迁移后的固件已通过实机验收。
 
+> 下文保留迁移前的 TX17/RX18 接线和功能快照。2026-11-04 开发板已改为 S3 TX18/RX17，
+> PDM 麦克风、I2S1 输出和五灯已实现；当前接线与校准边界见[接入记录](board-bringup-2026-11-04.md)。
+
 当前产品约定：主控工程位于 `E:\100NF\Code\airplay-esp32`，发送端位于 `E:\100NF\Code\esp32-a2dp-source`。
 `BT_UART_ENABLED` 仅用于 Cube，通用板不自动启用；当前页面布局以[WebUI 规范](../../.agent/webui-standard.md)为准。
 下文保留迁移前的路径、调试操作与历史记录，不能据此扩大当前产品功能或实机验收范围。
@@ -13,20 +16,39 @@ ESP32-S3 负责 Wi-Fi、AirPlay、WebUI 和播放管理；另一块原始 ESP32 
 ## 接线与配置
 
 下表使用芯片 GPIO 编号，电平为 3.3 V TTL。音频与控制分开传输，两板必须共地。
+输入 / 输出方向相对于各表的芯片；完整接线（含 RGB、主机控制台和扩展预留）见
+[Cube 用户文档](../anyplay-cube/README.md)。
 
-| 信号 | ESP32-S3 | 原始 ESP32 发送板 |
+### ESP32-S3 主机
+
+| 信号 | S3 引脚 / 方向 | 接线对象 |
 | --- | --- | --- |
-| I2S BCLK | GPIO11 输出 | GPIO26 输入 |
-| I2S WS/LRCLK | GPIO13 输出 | GPIO25 输入 |
-| I2S PCM | GPIO12 DOUT | GPIO34 DIN |
-| UART 主控命令 | UART1 TX GPIO17 | UART2 RX GPIO16 |
-| UART 响应/事件 | UART1 RX GPIO18 | UART2 TX GPIO17 |
-| 地 | 板上 GND | 板上 GND |
-| MCLK | 默认 GPIO8 | 不接 |
+| I2S BCLK | GPIO11 输出 | ESP32 GPIO26 |
+| I2S WS/LRCLK | GPIO13 输出 | ESP32 GPIO25 |
+| I2S PCM | GPIO12 输出 | ESP32 GPIO34 |
+| UART 主控命令 | UART1 TX GPIO17 输出 | ESP32 UART2 RX GPIO16 |
+| UART 响应/事件 | UART1 RX GPIO18 输入 | ESP32 UART2 TX GPIO17 |
+| MCLK | GPIO8 输出 | 发送板不接 |
+
+### ESP32 蓝牙发送板
+
+| 信号 | ESP32 引脚 / 方向 | 接线对象 |
+| --- | --- | --- |
+| I2S BCLK | GPIO26 输入 | S3 GPIO11 |
+| I2S WS/LRCLK | GPIO25 输入 | S3 GPIO13 |
+| I2S PCM | GPIO34 输入 | S3 GPIO12 |
+| UART 接收命令 | UART2 RX GPIO16 输入 | S3 UART1 TX GPIO17 |
+| UART 响应/事件 | UART2 TX GPIO17 输出 | S3 UART1 RX GPIO18 |
+
+### 接口约束
 
 默认音频是 Philips I2S、44.1 kHz、16 位双声道。S3 输出 BCLK/WS，发送板作为 I2S 从机；两端采样率和槽宽必须一致。发送板支持 44.1/48 kHz、16/32 位槽，32 位槽只取高16位，不重采样。S3 的 S/PDIF、USB 输出后端不适用本接线。
 
 UART 使用115200、8N1、无流控，采用 A2DP-UART 的 COBS+CRC16 JSON封包，不接受逐行明文JSON。发送板 COM3 是 UART0 下载/日志端口，与 GPIO16/17 控制口不同。USB-TTL 客户端与 S3不能同时驱动发送板RX。两板分别供电时只共地，不连接两个5V电源输出。
+
+Cube 后续规划新增 LMD2718T271-OA5 PDM 麦克风和 S3 代刷发送板，新增接线见[硬件扩展规划](hardware-plan.md)。
+现有 S3 UART1 ↔ ESP32 UART2 控制链路保持；代刷另由 S3 UART2 接发送板 UART0，并控制 BOOT 与 EN。
+安全量产后的应用 OTA 与 ROM 代刷分别设计；麦克风、日志采集及发送板升级均尚未由当前主控固件实现。
 
 `menuconfig → Airplay ESP Configuration → External Bluetooth audio transmitter`：
 

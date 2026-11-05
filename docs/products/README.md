@@ -1,84 +1,25 @@
-# ANYPLAY Cube 与 DSPBOX Pro 使用简要说明
+# 产品文档
 
-两款产品均通过 Wi-Fi 接收 AirPlay 音频，并提供手机、平板和电脑可用的本地 WebUI。
+按系列和型号分别查阅功能、WebUI、引脚及升级说明。
 
-## 功能一览
-
-| 功能 | ANYPLAY Cube | DSPBOX Pro |
+| 系列 | 型号 | 说明 |
 | --- | --- | --- |
-| 音频输出 | 通过独立 ESP32 发送板连接蓝牙音箱 | S/PDIF 输出至 BP1048 音频系统 |
-| 音量控制 | AirPlay 同步音箱音量；音箱不支持时使用软件音量 | BP1048 音量联动、切换音源时限音 |
-| 均衡器 | S3 软件 EQ，最多 15 段，支持预设、标准和高级模式 | 不提供软件 EQ |
-| 显示屏 | 无 | SH1106 OLED，支持中文曲目信息、音量及息屏设置 |
-| 通用设置 | 设备名称、指示灯、日期时间、夜间模式 | 同左，另含屏幕设置 |
+| ANYPLAY | [ANYPLAY Cube](anyplay/anyplay-cube/README.md) | ESP32-S3 主机接收 AirPlay，独立 ESP32 发送板连接蓝牙音箱 |
+| DSPBOX | [DSPBOX Pro](dspbox/dspbox-pro/README.md) | ESP32-S3 接收 AirPlay，通过 S/PDIF 与 UART 接入 BP1048 音频系统 |
 
-Cube 可让设备名称跟随已连接的蓝牙音箱名称，默认关闭。USB Host 目前因兼容性问题
-默认关闭，当前默认固件不显示 USB 输出设置。具体蓝牙编码和音量同步能力取决于音箱与发送板固件。
+## 目录约定
 
-## 首次使用与 WebUI
+```text
+products/
+├── README.md                         # 产品索引
+├── .agent/                           # 共用架构、WebUI 规范、构建与维护
+├── anyplay/
+│   ├── anyplay-cube/README.md         # Cube 使用与接线
+│   └── .agent/                       # ANYPLAY 技术资料与硬件规划
+└── dspbox/
+    ├── dspbox-pro/README.md           # Pro 使用与接线
+    └── .agent/                       # DSPBOX 技术资料与历史记录
+```
 
-1. 首次开机或未配置网络时，连接设备热点：Cube 为 `ANYPLAY_Cube-Setup`，
-   DSPBOX 为 `DSPBOX_Pro-Setup`，默认无密码。
-2. 打开配网页面；若没有自动弹出，访问 `http://192.168.4.1/`，选择家中的 **2.4 GHz Wi-Fi** 并保存。
-3. 手机或电脑回到同一局域网，使用下面的 `.local` 地址打开 WebUI。
-4. Cube 先在“蓝牙”页扫描、选择并连接音箱。随后在 iPhone、iPad 或 Mac 的 AirPlay
-   输出列表中选择设备；DSPBOX 按接线完成后直接选择 AirPlay 设备。
-
-| 产品 | 默认本地地址 |
-| --- | --- |
-| ANYPLAY Cube | `http://anyplay-cube-xxxx.local/` |
-| DSPBOX Pro | `http://dspbox-pro-xxxx.local/` |
-
-`xxxx` 是主控 Wi-Fi MAC 地址最后四位小写十六进制，例如 `0ab0`，前导零须保留。
-`.local` 需要客户端和网络支持 mDNS；无法访问时，可从路由器的设备列表查到 IP 后访问。
-
-| 页面 | 主要设置 |
-| --- | --- |
-| 网络 | Wi-Fi 扫描、连接与网络状态 |
-| 蓝牙（仅 Cube） | 音箱扫描、配对、连接、已配对设备和自动连接 |
-| 音频 | Cube 的 EQ、音量同步、播放时间偏移和编码；DSPBOX 的音源切换音量保护 |
-| 通用 | AirPlay 名称、本地主机名、指示灯、日期时间、夜间模式；DSPBOX 的屏幕设置 |
-| 系统 | 设备信息、固件更新、重启和日志 |
-
-支持中英双语和浅色、深色、跟随系统三种外观。电脑使用侧栏，手机和平板使用底部导航。
-参数调整后点击所在设置区的保存按钮；EQ 拖动可试听，点击保存才会保留配置。
-
-日期时间在联网后自动校准，此后每小时同步；首次打开网页时采用手机或电脑的时区，
-也可在通用页手动修改。夜间模式默认关闭，默认时段 **22:00–07:00**，最大音量 **60%**、
-指示灯最大亮度 **20%**，两项均可调整至 0–100%。尚未校时时不执行夜间限制；
-夜间结束后恢复指示灯亮度，已降低的音量不会自动调高。夜间亮度限制不控制 OLED。
-
-AirPlay 名称与访问主机名互相独立。修改主机名前会提示：
-**“修改后将无法通过产品标签上的二维码扫码进入”**。新地址在重启后生效；
-选择“恢复默认”并重启后，可重新使用默认地址及对应标签二维码。
-
-## 引脚定义
-
-下表为当前默认接线，编号均为 **ESP32-S3 GPIO**，不是开发板插针序号。
-两款主控均使用 16 MB Flash 和 Octal PSRAM。接线时使用板上 GND 共地；UART 为 3.3 V TTL、115200/8N1。
-
-| 信号 | ANYPLAY Cube | DSPBOX Pro |
-| --- | --- | --- |
-| 音频时钟 BCLK | GPIO11 → 发送板 GPIO26 | — |
-| 左右声道时钟 WS | GPIO13 → 发送板 GPIO25 | — |
-| 音频数据 DOUT | GPIO12 → 发送板 GPIO34 | — |
-| 主时钟 MCLK | GPIO8；当前发送板不接 | — |
-| S/PDIF 数据输出 | — | GPIO15 → BP1048 音频输入电路 |
-| 控制 UART TX | GPIO17 → 发送板 RX GPIO16 | GPIO17 → BP1048 RX |
-| 控制 UART RX | GPIO18 ← 发送板 TX GPIO17 | GPIO18 ← BP1048 TX |
-| OLED I²C SDA / SCL | — | GPIO40 / GPIO41 |
-| RGB 控制权选择 | — | GPIO47（RGB_SEL） |
-| 原生 USB D− / D+ | GPIO19 / GPIO20；Host 默认关闭 | 不作为本产品音频输出 |
-
-Cube I2S 为 44.1 kHz、16 位双声道。GPIO14 在默认配置中输出低电平，不能代替板上 GND
-作为发送板的电源回路。两板分别供电时只共地，不连接两个 5 V 电源输出。
-DSPBOX 的 GPIO15 是芯片数字信号，需经过板上相应电路，不直接等同于同轴或光纤接口。
-
-## 固件更新
-
-选择与型号匹配的固件：Cube 使用 `anyplay-cube`，DSPBOX 使用 `dspbox-pro`，不能互刷。
-网页资源有更新时，需要同时更新应用和配套 SPIFFS；单独应用 OTA 不更新网页。
-已有设备使用配套分段升级包保留 Wi-Fi、设备名和配对设置；`factory.bin` 用于新机初始化，会覆盖已有设置。
-
-需要从源码编译或通过串口升级时，在仓库根目录运行 `python scripts/firmware.py`，
-按菜单选择型号、操作及实际端口。两款主控使用 ESP-IDF 5.5.5；Cube 的独立发送板需使用其自己的固件。
+每个型号保留一份简要说明；详细架构、协议与验证资料见 [Agent 索引](.agent/README.md)。
+新增型号使用自己的目录，已有型号的引脚与升级身份不混用。

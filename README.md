@@ -17,7 +17,7 @@
 </div>
 
 本 fork 共同维护 **ANYPLAY Cube** 和 **DSPBOX Pro**。功能、WebUI、引脚及基本升级说明见
-[产品简要说明](docs/products/README.md)。下方保留上游通用板说明。
+[产品文档索引](docs/products/README.md)，两款型号分别维护。下方保留上游通用板说明。
 
 ---
 

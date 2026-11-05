@@ -1,6 +1,7 @@
 # ANYPLAY Cube 与 DSPBOX Pro 架构、构建及维护
 
-面向 Agent 和维护者。日常使用见[产品简要说明](../README.md)，技术资料入口见[索引](README.md)。
+面向 Agent 和维护者。日常使用分别见 [ANYPLAY Cube](../anyplay/anyplay-cube/README.md)
+和 [DSPBOX Pro](../dspbox/dspbox-pro/README.md)，技术资料入口见[索引](README.md)。
 
 两款 ESP32-S3 主控共享 `main`，通过产品配置编译。`origin` 是
 `100NF-LAB/airplay-esp32`，`upstream` 是 `rbouteiller/airplay-esp32`。
@@ -19,14 +20,24 @@
 | 初始产品版本 | 0.1.0 | 0.7.8 |
 | 输出 | I2S，44.1 kHz | S/PDIF GPIO15，44.1 kHz |
 | 外接控制器 | 独立 ESP32 A2DP 发送端 | BP1048 |
-| 控制 UART TX / RX | GPIO17 / GPIO18 | GPIO17 / GPIO18 |
+| 控制 UART TX / RX | GPIO18 / GPIO17 | GPIO17 / GPIO18 |
 | 显示 | 无 | SH1106 OLED，SDA40 / SCL41 |
 
 两款均为 DIO、80 MHz、16 MB Flash、Octal PSRAM。使用原分区表：
 OTA0 `0x20000/0x300000`、OTA1 `0x320000/0x300000`、SPIFFS
 `0x620000/0x1E0000`。DSPBOX RGB_SEL 为 GPIO47。ANYPLAY Cube I2S 接线详见
 [发送端协议与接线](../anyplay/.agent/bluetooth-output.md)，BP1048 文档见
-[UART 协议](dspbox-pro/uart_protocol.md)。
+[UART 协议](../dspbox/.agent/uart_protocol.md)。
+
+Cube 的 RGB 数据脚继承 [ESP32-S3 默认配置](../../../config/sdkconfig.defaults.esp32s3)
+中的 `CONFIG_LED_RGB_GPIO=48`；[产品配置](../../../products/anyplay-cube/sdkconfig.defaults)未覆盖该值。
+[LED 驱动](../../../main/led.c)通过 RMT DMA 驱动五颗 WS2812，以 30 Hz 统一刷新，Cube 不使用 DSPBOX 的 `RGB_SEL`。
+独立单色状态灯和错误灯默认均禁用（`CONFIG_LED_STATUS_GPIO=-1`、`CONFIG_LED_ERROR_GPIO=-1`）。
+[灯效默认项](../../../main/Kconfig.projbuild)为播放时 VU、暂停时蓝色常亮（`0x000033`）、待机时熄灭；
+第一颗 LOGO 状态由 RTSP 事件更新，律动延迟跟随播放时间偏移的绝对值；第 2–5 颗分别显示 BT、WIFI、MIC、POWER。
+LOGO 与状态灯分别保存最高亮度，新设备默认为 100% 和 15%，夜间上限分别限制两者且不覆盖用户设置。
+当前接线、状态灯及校准边界见[接入记录](../anyplay/.agent/board-bringup-2026-11-04.md)。
+GPIO48 是数据输出，GPIO47 仅在 DSPBOX 用于选择 RGB 控制权。
 
 ANYPLAY Cube 原名 AnyPlay。每个 ANYPLAY 型号使用独立产品 ID、应用项目名和
 发布标签前缀；Cube 统一使用 `anyplay-cube`，为后续型号保留独立的 OTA 身份。

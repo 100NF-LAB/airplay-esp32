@@ -3,12 +3,16 @@
 适用于本仓库。项目决策记录于 2026-10-24；版本、分支、设备与发布状态可能变化，
 执行任务前以当前文件和 Git 状态为准。后续用户明确指令优先于本文。
 
+## 项目公共记忆入口
+
+公共资源、工作区目录、站点映射及跨仓库约定统一维护在 [项目记忆](../../AGENTS.md)（`E:\100NF\AGENTS.md`）。需要相关信息时先查项目记忆；本文件只维护本固件工程规则，不复制公共资源清单和其他工程的维护信息。
+
 ## 仓库与共同主线
 
-- 所有当前工程统一位于 `E:\100NF\Code`，执行任务前确认工作目录与 Git 仓库根目录。
+- 固件工程位于工作区的 `Code/`，执行任务前确认工作目录与 Git 仓库根目录。
 - 主控固件工程（本仓库）：`E:\100NF\Code\airplay-esp32`。
 - 独立 ESP32 发送端工程：`E:\100NF\Code\esp32-a2dp-source`。
-- 产品文档工程：`E:\100NF\Code\100nf-docs`。
+- 产品文档与网站的位置及维护入口见上方项目记忆。
 - `origin`：`https://github.com/100NF-LAB/airplay-esp32`。
 - `upstream`：`https://github.com/rbouteiller/airplay-esp32`。
 - `main` 维护自己的产品共同主线，不要求与上游保持完全相同；上游由 `upstream/main` 跟踪。
@@ -19,15 +23,22 @@
 
 ## 产品文档分层
 
-- `docs/products/README.md` 是产品目录唯一的面向用户的简要文档，集中介绍两款产品的功能、
-  WebUI 使用、本地访问、引脚定义和基本升级注意事项；保持简洁，不堆放实现细节。
-- 共用架构、接口/NVS 契约、构建发布、测试验收、维护约定和 DSPBOX 技术资料放在
-  `docs/products/.agent/`；ANYPLAY 专属架构、蓝牙协议与验证资料放在
-  `docs/products/anyplay/.agent/`。Agent 从 `docs/products/.agent/README.md` 查找详细资料。
+- `docs/products/README.md` 仅作产品索引，按系列 / 型号分别维护简要说明：
+  `docs/products/anyplay/anyplay-cube/README.md` 和 `docs/products/dspbox/dspbox-pro/README.md`。
+  每个型号保留一份，介绍功能、WebUI、本地访问、引脚及基本升级注意事项；新增型号另建目录。
+- 共用架构、接口/NVS 契约、构建发布、测试验收和维护约定放在 `docs/products/.agent/`；
+  ANYPLAY 专属技术资料放在 `docs/products/anyplay/.agent/`，DSPBOX 专属技术资料放在
+  `docs/products/dspbox/.agent/`。Agent 从 `docs/products/.agent/README.md` 查找详细资料。
   `.agent` 是隐藏目录，检索时使用 `rg --hidden`，不要因默认搜索未列出而忽略其中的约定。
 - 新增或更新文档时先区分读者：用户文档说明能做什么、如何使用及必要的接线信息；
   Agent 文档记录设计原因、源码位置、接口语义、边界条件和验证方法。
-  产品目录外层不再新增设计方案、维护手册或重复的功能说明。
+  各型号用户文档不堆放详细架构、设计方案或维护手册。
+- Cube 文档以 ESP32-S3 为主机、原始 ESP32 为蓝牙发送板；两块芯片分别列引脚表，
+  输入 / 输出方向相对所在表的芯片，明确对端 GPIO、当前配置与规划接线，不能混用同号 GPIO。
+  当前 PDM 麦克风使用 S3 I2S0 RX、音频输出使用 I2S1，GPIO 接线不变。
+  两组板间 UART 分别为 S3 UART1 ↔ ESP32 UART2 控制口，以及
+  S3 UART2 ↔ ESP32 UART0 下载 / 日志接线。麦克风自动校准已实现，声学效果待音箱验收；
+  代刷与日志桥接尚未实现，GPIO9/10 当前不由固件驱动。
 - 整理文档时保留技术细节和历史记录，修正迁移后的相对链接及仓库内引用；
   不为文档移动修改代码、固件包或已有验证产物。
 
@@ -52,7 +63,9 @@
 ## 硬件与代码边界
 
 - 两款主控均为 ESP32-S3：DIO、80 MHz、16 MB Flash、Octal PSRAM。
-- Cube：I2S SCK8/BCK11/WS13/DO12/GND14；外接 ESP32 发送端 UART TX17/RX18；无屏。
+- Cube 主机：I2S MCLK8/BCLK11/WS13/DOUT12；GPIO14 输出低电平，不代替板上电源 GND；
+  UART1 TX18/RX17 接 ESP32 发送板 UART2 RX16/TX17；RGB 数据 GPIO48 串联五灯；无屏。
+  主机与发送板分别列出的完整引脚及规划接线见 [Cube 简要说明](docs/products/anyplay/anyplay-cube/README.md)。
 - DSPBOX：S/PDIF GPIO15；BP1048 UART TX17/RX18、RGB_SEL47；
   SH1106 OLED SDA40/SCL41，保留中文字库、开机图和原始设计资源。
 - 两种 UART 后端互斥；`DAC_CONTROLS_VOLUME` 仅用于 DSPBOX。
@@ -158,7 +171,7 @@ python scripts/product.py package dspbox-pro
 ```powershell
 python scripts/test_host.py
 python -m unittest discover -s tests -p 'test_*.py'
-node --test tests/*.cjs
+node --test tests/test_*.cjs
 ```
 
 - C 主机测试通过 `CC`/PATH 和 `IDF_PATH/components/json/cJSON` 找编译器与 cJSON；
@@ -184,7 +197,9 @@ node --test tests/*.cjs
   来源快照中的目录是迁移时的历史位置；当前工作路径以上述 `E:\100NF\Code` 工程目录为准，
   不要求历史目录仍然存在。
 - 不因产品更名而改写原始迁移补丁、历史验证记录或原始资源；历史名称用于追溯。
-- [产品简要说明](docs/products/README.md)
+- [产品索引](docs/products/README.md)
+- [ANYPLAY Cube 使用与接线](docs/products/anyplay/anyplay-cube/README.md)
+- [DSPBOX Pro 使用与接线](docs/products/dspbox/dspbox-pro/README.md)
 - [Agent 技术资料索引](docs/products/.agent/README.md)
 - [产品维护、升级与实机清单](docs/products/.agent/maintenance.md)
 - [首轮迁移软件验收](docs/migration/validation-2026-10-24.md)
