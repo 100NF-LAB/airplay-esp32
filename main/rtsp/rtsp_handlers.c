@@ -33,6 +33,7 @@
 #include "rtsp_fairplay.h"
 #include "rtsp_rsa.h"
 #include "settings.h"
+#include "airplay_identity.h"
 #include "socket_utils.h"
 #include "tlv8.h"
 
@@ -548,7 +549,8 @@ static void handle_get(int socket, rtsp_conn_t *conn, const rtsp_request_t *req,
     char device_name[65];
 
     rtsp_get_device_id(device_id, sizeof(device_id));
-    settings_get_device_name(device_name, sizeof(device_name));
+    if (airplay_identity_get_name(device_name, sizeof(device_name)) != ESP_OK)
+      settings_get_device_name(device_name, sizeof(device_name));
     const uint8_t *pk = hap_get_public_key();
     uint64_t features =
         ((uint64_t)AIRPLAY_FEATURES_HI << 32) | AIRPLAY_FEATURES_LO;
@@ -561,9 +563,9 @@ static void handle_get(int socket, rtsp_conn_t *conn, const rtsp_request_t *req,
 
     if (request_uses_rtsp(req)) {
       static uint8_t body[1024];
-      size_t body_len =
-          bplist_build_info_response(body, sizeof(body), device_id, device_name,
-                                     pk, 32, features, protocol_version);
+      size_t body_len = bplist_build_info_response(
+          body, sizeof(body), device_id, device_name,
+          airplay_identity_get_model(), pk, 32, features, protocol_version);
       if (body_len == 0) {
         ESP_LOGE(TAG, "Failed to build binary /info response");
         rtsp_send_response(socket, conn, 500, "Internal Error", req->cseq, NULL,
@@ -585,7 +587,7 @@ static void handle_get(int socket, rtsp_conn_t *conn, const rtsp_request_t *req,
 
     plist_dict_string(&p, "deviceid", device_id);
     plist_dict_uint(&p, "features", features);
-    plist_dict_string(&p, "model", "AudioAccessory5,1");
+    plist_dict_string(&p, "model", airplay_identity_get_model());
     plist_dict_string(&p, "protovers", "1.1");
     plist_dict_string(&p, "srcvers", "377.40.00");
     plist_dict_int(&p, "vv", protocol_version);

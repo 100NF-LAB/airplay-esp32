@@ -3,6 +3,7 @@
 #include "cJSON.h"
 #include "esp_err.h"
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 /* All HTTP calls are bounded cache/queue operations; never wait for UART. */
@@ -12,10 +13,17 @@ bool bt_uart_enabled(void);
  * operation. key: discovered/bonded, diagnostic section, or decimal host ID. */
 cJSON *bt_uart_get_cache(const char *kind, const char *key);
 /* Copies args, allocates host operation ID. action uses UART command names,
- * plus settings.set and retry. No side effects on caller's JSON. */
+ * plus settings.set, keep_awake.toggle, reconnect_last and retry.
+ * Local intents never add UART protocol commands. */
 esp_err_t bt_uart_submit(const char *action, const cJSON *args, uint32_t *id);
+/* Release exclusive recovery after failure; success ends with S3 restart. */
+void bt_uart_recovery_cancel(void);
 /* Nonblocking intent updates, safe from audio/RTSP callbacks. */
 void bt_uart_set_playing(bool playing);
+/* Existing I2S writer only: replace idle input with zeros for keep-awake.
+ * Calibration calls take priority and must skip this helper. */
+bool bt_uart_fill_idle_silence(int16_t *stereo, size_t frames,
+                               bool calibration_pcm);
 /* Track metadata only; UINT32_MAX denotes unknown. Never changes audio timing.
  */
 void bt_uart_track_update(const char *title, bool has_progress,

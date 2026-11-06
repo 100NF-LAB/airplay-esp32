@@ -33,6 +33,7 @@ set( SRC_FILES
     "network/hostname.c"
     "network/hostname_api.c"
     "network/mdns_airplay.c"
+    "services/airplay_identity.c"
     "network/ptp_clock.c"
     "network/ntp_clock.c"
     "network/socket_utils.c"
@@ -74,12 +75,17 @@ endif()
 list(APPEND SRC_FILES "products/product_runtime.c")
 if(CONFIG_PRODUCT_ANYPLAY_CUBE OR CONFIG_PRODUCT_DSPBOX_PRO)
     list(APPEND SRC_FILES
+        "services/airplay_identity_api.c"
         "services/device_time.c"
         "services/night_mode.c"
         "services/time_night_api.c")
 endif()
 if(CONFIG_PRODUCT_ANYPLAY_CUBE)
     list(APPEND SRC_FILES
+        "products/anyplay_cube/button.c"
+        "products/anyplay_cube/factory_reset.c"
+        "products/anyplay_cube/button_config.c"
+        "products/anyplay_cube/button_gesture.c"
         "audio/software_eq.c"
         "audio/software_eq_dsp.c"
         "audio/software_eq_api.c"

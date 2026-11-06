@@ -15,6 +15,13 @@
  */
 
 #include "buttons.h"
+#include "sdkconfig.h"
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+#include "button.h"
+esp_err_t buttons_init(void) {
+  return cube_button_init();
+}
+#else
 #include "audio_output.h"
 #include "playback_control.h"
 #include "spiram_task.h"
@@ -329,3 +336,4 @@ esp_err_t buttons_init(void) {
   ESP_LOGI(TAG, "Buttons initialized (interrupt-driven)");
   return ESP_OK;
 }
+#endif

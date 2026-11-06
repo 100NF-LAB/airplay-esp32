@@ -78,12 +78,20 @@ esp_err_t nvs_commit(nvs_handle_t h) {
     return ESP_FAIL;
   return ESP_OK;
 }
-esp_err_t mdns_airplay_update_name(const char *name) {
-  ++advertisements;
-  if (announce_error)
-    return ESP_FAIL;
-  strcpy(advertised_name, name);
-  return ESP_OK;
+void airplay_identity_name_changed(void) {
+  advertised_name[0] = 0;
+}
+bool airplay_identity_is_advertised(void) {
+  return advertised_name[0] && !strcmp(advertised_name, state.name);
+}
+static void follow_and_identity_step(void) {
+  process_pending();
+  if (announce_error || state.sync_error)
+    return;
+  if (strcmp(advertised_name, state.name)) {
+    ++advertisements;
+    strcpy(advertised_name, state.name);
+  }
 }
 int httpd_req_recv(httpd_req_t *req, char *buffer, size_t length) {
   (void)req;
@@ -160,53 +168,53 @@ int main(void) {
   reset();
   assert(!status().enabled && !strcmp(status().name, "ANYPLAY Cube"));
   name_follow_peer_update(true, "AA:BB:CC:DD:EE:01", "JBL Kitchen");
-  process_pending();
+  follow_and_identity_step();
   assert(!strcmp(status().name, "ANYPLAY Cube") && commits == 0);
   assert(name_follow_set_enabled(true) == ESP_OK);
   assert(commits == 1 && stored_follow && !stored_name[0]);
   assert(!status().synced);
-  process_pending();
+  follow_and_identity_step();
   assert(status().synced && status().advertised &&
          !strcmp(advertised_name, "JBL Kitchen"));
   for (int i = 0; i < 10; i++) {
     name_follow_peer_update(true, "AA:BB:CC:DD:EE:01", "JBL Kitchen");
-    process_pending();
+    follow_and_identity_step();
   }
   assert(commits == 2);
   assert(name_follow_set_manual_name("Manual") == ESP_ERR_INVALID_STATE);
   assert(name_follow_set_enabled(false) == ESP_OK);
   assert(!strcmp(status().name, "JBL Kitchen"));
   assert(name_follow_set_manual_name("Manual") == ESP_OK);
-  process_pending();
+  follow_and_identity_step();
   assert(!strcmp(advertised_name, "Manual"));
   name_follow_peer_update(false, "", "");
   assert(!status().connected && !status().speaker_name[0]);
   assert(name_follow_set_enabled(true) == ESP_OK);
   name_follow_peer_update(true, "AA:BB:CC:DD:EE:02", "AA:BB:CC:DD:EE:02");
-  process_pending();
+  follow_and_identity_step();
   assert(!status().synced && !strcmp(status().name, "Manual"));
   name_follow_peer_update(true, "AA:BB:CC:DD:EE:02", "Bedroom");
-  process_pending();
+  follow_and_identity_step();
   assert(!strcmp(stored_name, "Bedroom"));
   name_follow_peer_update(true, "AA:BB:CC:DD:EE:03", NULL);
-  process_pending();
+  follow_and_identity_step();
   assert(!status().speaker_name[0] && !strcmp(stored_name, "Bedroom"));
   char long_name[100];
   memset(long_name, 'A', 62);
   memcpy(long_name + 62, "\xe4\xb8\xadZ", 5);
   name_follow_peer_update(true, "AA:BB:CC:DD:EE:03", long_name);
-  process_pending();
+  follow_and_identity_step();
   assert(strlen(stored_name) == 62);
   name_follow_peer_update(true, "AA:BB:CC:DD:EE:04", "\xc0\x80");
-  process_pending();
+  follow_and_identity_step();
   assert(!status().speaker_name[0]);
   name_follow_peer_update(true, "AA:BB:CC:DD:EE:04", "Speaker");
   storage_error = 2;
-  process_pending();
+  follow_and_identity_step();
   assert(status().sync_error && strcmp(stored_name, "Speaker"));
   storage_error = 0;
   clock_ms += 5000;
-  process_pending();
+  follow_and_identity_step();
   assert(!status().sync_error && !strcmp(stored_name, "Speaker"));
   storage_error = 2;
   assert(name_follow_set_enabled(false) != ESP_OK);
@@ -215,11 +223,11 @@ int main(void) {
   assert(name_follow_set_enabled(false) == ESP_OK);
   announce_error = 1;
   assert(name_follow_set_manual_name("Later") == ESP_OK);
-  process_pending();
+  follow_and_identity_step();
   assert(!status().advertised);
   announce_error = 0;
   clock_ms += 5000;
-  process_pending();
+  follow_and_identity_step();
   assert(status().advertised && !strcmp(advertised_name, "Later"));
   /* Reboot restores persisted policy/name without requiring the speaker yet. */
   loaded = false;
@@ -260,13 +268,13 @@ int main(void) {
   assert(status().enabled && !strcmp(status().name, "ANYPLAY Cube"));
   name_follow_peer_update(true, "AA:BB:CC:DD:EE:01", "Bedroom");
   storage_error = 3;
-  process_pending();
+  follow_and_identity_step();
   assert(!strcmp(stored_name, "Bedroom"));
   assert(status().sync_error && !strcmp(status().name, "Bedroom") &&
          !status().advertised);
   storage_error = 0;
   clock_ms += 5000;
-  process_pending();
+  follow_and_identity_step();
   assert(status().advertised && !status().sync_error);
   storage_error = 3;
   assert(name_follow_set_enabled(false) == ESP_FAIL);
@@ -279,7 +287,7 @@ int main(void) {
   assert(name_follow_set_manual_name("Office") == ESP_FAIL);
   storage_error = 0;
   assert(!strcmp(status().name, "Office") && !status().advertised);
-  process_pending();
+  follow_and_identity_step();
   assert(!strcmp(advertised_name, "Office"));
   puts("Name follow checks passed: opt-in, connected peer identity, UTF-8, "
        "write failures, persistence, live names and fragmented API.");

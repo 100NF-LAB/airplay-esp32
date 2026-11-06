@@ -290,6 +290,7 @@ size_t bplist_build_feedback_response(uint8_t *out, size_t capacity,
  * @param capacity Buffer capacity
  * @param device_id Device MAC string
  * @param device_name User-visible AirPlay device name
+ * @param model Configured AirPlay appearance model identifier
  * @param public_key HAP Ed25519 public key
  * @param public_key_len Public key length
  * @param features AirPlay feature bitmask
@@ -298,7 +299,7 @@ size_t bplist_build_feedback_response(uint8_t *out, size_t capacity,
  */
 size_t bplist_build_info_response(uint8_t *out, size_t capacity,
                                   const char *device_id,
-                                  const char *device_name,
+                                  const char *device_name, const char *model,
                                   const uint8_t *public_key,
                                   size_t public_key_len, uint64_t features,
                                   int64_t protocol_version);

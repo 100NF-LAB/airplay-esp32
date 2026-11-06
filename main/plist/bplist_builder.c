@@ -48,6 +48,66 @@ static bool bplist_write_ascii_string(uint8_t *out, size_t capacity,
   return true;
 }
 
+static bool bplist_utf8_next(const uint8_t **at, uint32_t *codepoint) {
+  const uint8_t *p = *at;
+  unsigned bytes = p[0] < 0x80                    ? 1
+                   : p[0] >= 0xc2 && p[0] <= 0xdf ? 2
+                   : p[0] >= 0xe0 && p[0] <= 0xef ? 3
+                   : p[0] >= 0xf0 && p[0] <= 0xf4 ? 4
+                                                  : 0;
+  if (!bytes)
+    return false;
+  uint32_t value = p[0] & (bytes == 1 ? 0x7f : (0x7f >> bytes));
+  for (unsigned i = 1; i < bytes; ++i) {
+    if ((p[i] & 0xc0) != 0x80)
+      return false;
+    value = (value << 6) | (p[i] & 0x3f);
+  }
+  if ((bytes == 2 && value < 0x80) || (bytes == 3 && value < 0x800) ||
+      (bytes == 4 && value < 0x10000) || (value >= 0xd800 && value <= 0xdfff) ||
+      value > 0x10ffff)
+    return false;
+  *at = p + bytes;
+  *codepoint = value;
+  return true;
+}
+
+/* Binary plists encode non-ASCII strings as UTF-16BE, with a length in UTF-16
+ * units. A four-byte UTF-8 emoji therefore needs a surrogate pair. */
+static bool bplist_write_utf8_string(uint8_t *out, size_t capacity, size_t *pos,
+                                     const char *value) {
+  const uint8_t *at = (const uint8_t *)value;
+  size_t units = 0;
+  bool ascii = true;
+  while (*at) {
+    uint32_t codepoint;
+    if (!bplist_utf8_next(&at, &codepoint))
+      return false;
+    ascii &= codepoint < 0x80;
+    units += codepoint >= 0x10000 ? 2 : 1;
+  }
+  if (ascii)
+    return bplist_write_ascii_string(out, capacity, pos, value);
+  if (!bplist_write_length(out, capacity, pos, 0x60, units) ||
+      !bplist_has_room(*pos, units * 2, capacity))
+    return false;
+  at = (const uint8_t *)value;
+  while (*at) {
+    uint32_t codepoint;
+    if (!bplist_utf8_next(&at, &codepoint))
+      return false;
+    if (codepoint >= 0x10000) {
+      uint16_t high = 0xd800 | ((codepoint - 0x10000) >> 10);
+      out[(*pos)++] = high >> 8;
+      out[(*pos)++] = high & 0xff;
+      codepoint = 0xdc00 | ((codepoint - 0x10000) & 0x3ff);
+    }
+    out[(*pos)++] = codepoint >> 8;
+    out[(*pos)++] = codepoint & 0xff;
+  }
+  return true;
+}
+
 static bool bplist_write_data(uint8_t *out, size_t capacity, size_t *pos,
                               const uint8_t *data, size_t len) {
   if (!bplist_write_length(out, capacity, pos, 0x40, len) ||
@@ -444,11 +504,11 @@ size_t bplist_build_feedback_response(uint8_t *out, size_t capacity,
 
 size_t bplist_build_info_response(uint8_t *out, size_t capacity,
                                   const char *device_id,
-                                  const char *device_name,
+                                  const char *device_name, const char *model,
                                   const uint8_t *public_key,
                                   size_t public_key_len, uint64_t features,
                                   int64_t protocol_version) {
-  if (!out || !device_id || !device_name || !public_key ||
+  if (!out || !device_id || !device_name || !model || !public_key ||
       public_key_len == 0 || capacity < 512) {
     return 0;
   }
@@ -492,7 +552,7 @@ size_t bplist_build_info_response(uint8_t *out, size_t capacity,
     return 0;
   }
   ADD_OFFSET(); // 5: model
-  if (!bplist_write_ascii_string(out, capacity, &pos, "AudioAccessory5,1")) {
+  if (!bplist_write_ascii_string(out, capacity, &pos, model)) {
     return 0;
   }
   ADD_OFFSET(); // 6: "protovers"
@@ -549,7 +609,7 @@ size_t bplist_build_info_response(uint8_t *out, size_t capacity,
     return 0;
   }
   ADD_OFFSET(); // 19: device name
-  if (!bplist_write_ascii_string(out, capacity, &pos, device_name)) {
+  if (!bplist_write_utf8_string(out, capacity, &pos, device_name)) {
     return 0;
   }
   ADD_OFFSET(); // 20: "audioFormats"

@@ -21,11 +21,14 @@
 #include "log_stream.h"
 #include "rtsp_server.h"
 #include "audio_output.h"
+#include "airplay_identity.h"
 #if defined(CONFIG_PRODUCT_ANYPLAY_CUBE) || defined(CONFIG_PRODUCT_DSPBOX_PRO)
 #include "time_night_api.h"
+#include "airplay_identity_api.h"
 #endif
 #ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
 #include "bt_uart.h"
+#include "button.h"
 #include "name_follow.h"
 #include "name_follow_api.h"
 #include "software_eq_api.h"
@@ -414,6 +417,11 @@ static esp_err_t device_name_handler(httpd_req_t *req) {
     esp_err_t err = name_follow_set_manual_name(name);
 #else
     esp_err_t err = settings_set_device_name(name);
+#ifdef CONFIG_PRODUCT_DSPBOX_PRO
+    /* A failed commit may already be durable. Refresh from the saved base
+     * name while preserving the error response for the caller. */
+    airplay_identity_name_changed();
+#endif
 #endif
     if (err == ESP_OK) {
 #ifdef CONFIG_PRODUCT_DSPBOX_PRO
@@ -1222,20 +1230,24 @@ static void product_metadata(cJSON *info) {
 #if defined(CONFIG_PRODUCT_ANYPLAY_CUBE) || defined(CONFIG_PRODUCT_DSPBOX_PRO)
   cJSON_AddBoolToObject(capabilities, "datetime", true);
   cJSON_AddBoolToObject(capabilities, "night_mode", true);
+  cJSON_AddBoolToObject(capabilities, "airplay_identity", true);
 #else
   cJSON_AddBoolToObject(capabilities, "datetime", false);
   cJSON_AddBoolToObject(capabilities, "night_mode", false);
+  cJSON_AddBoolToObject(capabilities, "airplay_identity", false);
 #endif
 #ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
   cJSON_AddBoolToObject(capabilities, "software_eq", true);
   cJSON_AddBoolToObject(capabilities, "bt_transmitter", true);
   cJSON_AddBoolToObject(capabilities, "audio_sync", true);
   cJSON_AddBoolToObject(capabilities, "name_follow", true);
+  cJSON_AddBoolToObject(capabilities, "button", true);
 #else
   cJSON_AddBoolToObject(capabilities, "software_eq", false);
   cJSON_AddBoolToObject(capabilities, "bt_transmitter", false);
   cJSON_AddBoolToObject(capabilities, "audio_sync", false);
   cJSON_AddBoolToObject(capabilities, "name_follow", false);
+  cJSON_AddBoolToObject(capabilities, "button", false);
 #endif
 #ifdef CONFIG_ANYPLAY_CUBE_USB_HOST
   cJSON_AddBoolToObject(capabilities, "usb_host", true);
@@ -1848,6 +1860,10 @@ static esp_err_t system_info_handler(httpd_req_t *req) {
   cJSON_AddStringToObject(info, "ip", ip_str);
   cJSON_AddStringToObject(info, "mac", mac_str);
   cJSON_AddStringToObject(info, "device_name", device_name);
+  char airplay_name[51];
+  if (airplay_identity_get_name(airplay_name, sizeof(airplay_name)) == ESP_OK)
+    cJSON_AddStringToObject(info, "airplay_name", airplay_name);
+  cJSON_AddStringToObject(info, "airplay_model", airplay_identity_get_model());
   cJSON_AddBoolToObject(info, "wifi_connected", wifi_connected);
   cJSON_AddBoolToObject(info, "eth_connected", eth_connected);
   cJSON_AddNumberToObject(info, "free_heap", esp_get_free_heap_size());
@@ -2227,12 +2243,14 @@ esp_err_t web_server_start(uint16_t port) {
   config.max_uri_handlers += 2; // wifi config GET + system restart GET
 #if defined(CONFIG_PRODUCT_ANYPLAY_CUBE) || defined(CONFIG_PRODUCT_DSPBOX_PRO)
   config.max_uri_handlers += 7; // shared feature script, time (4), night (2)
+  config.max_uri_handlers += 2; // AirPlay identity GET/POST
 #endif
 #ifdef CONFIG_PRODUCT_DSPBOX_PRO
   config.max_uri_handlers += 2; // volume protection get/post
 #endif
 #ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
   config.max_uri_handlers += 10; // cached Bluetooth, sync and product script
+  config.max_uri_handlers += 2;  // Cube button settings GET/POST
   config.max_uri_handlers += 2;  // name follow get/post
   config.max_uri_handlers += 5;  // software EQ page/JS/CSS/API
   config.max_uri_handlers += 2;  // asynchronous acoustic calibration
@@ -2264,174 +2282,197 @@ esp_err_t web_server_start(uint16_t port) {
     return err;
   }
 
+  // Fixed descriptors stay off the startup task stack as route counts grow.
   // Register handlers
-  httpd_uri_t root_uri = {
+  static const httpd_uri_t root_uri = {
       .uri = "/", .method = HTTP_GET, .handler = root_handler};
   httpd_register_uri_handler(s_server, &root_uri);
 
-  httpd_uri_t lang_js_uri = {
+  static const httpd_uri_t lang_js_uri = {
       .uri = "/lang.js", .method = HTTP_GET, .handler = lang_js_handler};
   httpd_register_uri_handler(s_server, &lang_js_uri);
 
-  httpd_uri_t theme_css_uri = {
+  static const httpd_uri_t theme_css_uri = {
       .uri = "/theme.css", .method = HTTP_GET, .handler = theme_css_handler};
   httpd_register_uri_handler(s_server, &theme_css_uri);
 
-  httpd_uri_t ui_js_uri = {
+  static const httpd_uri_t ui_js_uri = {
       .uri = "/ui.js", .method = HTTP_GET, .handler = ui_js_handler};
   httpd_register_uri_handler(s_server, &ui_js_uri);
 
-  httpd_uri_t brand_js_uri = {
+  static const httpd_uri_t brand_js_uri = {
       .uri = "/brand.js", .method = HTTP_GET, .handler = brand_js_handler};
   httpd_register_uri_handler(s_server, &brand_js_uri);
 
-  httpd_uri_t product_manifest_uri = {.uri = "/product-manifest.json",
-                                      .method = HTTP_GET,
-                                      .handler = product_manifest_handler};
+  static const httpd_uri_t product_manifest_uri = {
+      .uri = "/product-manifest.json",
+      .method = HTTP_GET,
+      .handler = product_manifest_handler};
   httpd_register_uri_handler(s_server, &product_manifest_uri);
 
 #ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
-  httpd_uri_t anyplay_js_uri = {
+  static const httpd_uri_t anyplay_js_uri = {
       .uri = "/anyplay.js", .method = HTTP_GET, .handler = anyplay_js_handler};
   httpd_register_uri_handler(s_server, &anyplay_js_uri);
 #endif
 
-  httpd_uri_t favicon_uri = {
+  static const httpd_uri_t favicon_uri = {
       .uri = "/favicon.ico", .method = HTTP_GET, .handler = favicon_handler};
   httpd_register_uri_handler(s_server, &favicon_uri);
 
-  httpd_uri_t logs_uri = {
+  static const httpd_uri_t logs_uri = {
       .uri = "/logs", .method = HTTP_GET, .handler = logs_page_handler};
   httpd_register_uri_handler(s_server, &logs_uri);
 
-  httpd_uri_t speedtest_page_uri = {.uri = "/speedtest",
-                                    .method = HTTP_GET,
-                                    .handler = speedtest_page_handler};
+  static const httpd_uri_t speedtest_page_uri = {.uri = "/speedtest",
+                                                 .method = HTTP_GET,
+                                                 .handler =
+                                                     speedtest_page_handler};
   httpd_register_uri_handler(s_server, &speedtest_page_uri);
 
-  httpd_uri_t speedtest_ping_uri = {.uri = "/api/speedtest/ping",
-                                    .method = HTTP_GET,
-                                    .handler = speedtest_ping_handler};
+  static const httpd_uri_t speedtest_ping_uri = {.uri = "/api/speedtest/ping",
+                                                 .method = HTTP_GET,
+                                                 .handler =
+                                                     speedtest_ping_handler};
   httpd_register_uri_handler(s_server, &speedtest_ping_uri);
 
-  httpd_uri_t speedtest_dl_uri = {.uri = "/api/speedtest/download",
-                                  .method = HTTP_GET,
-                                  .handler = speedtest_download_handler};
+  static const httpd_uri_t speedtest_dl_uri = {.uri = "/api/speedtest/download",
+                                               .method = HTTP_GET,
+                                               .handler =
+                                                   speedtest_download_handler};
   httpd_register_uri_handler(s_server, &speedtest_dl_uri);
 
-  httpd_uri_t speedtest_ul_uri = {.uri = "/api/speedtest/upload",
-                                  .method = HTTP_POST,
-                                  .handler = speedtest_upload_handler};
+  static const httpd_uri_t speedtest_ul_uri = {.uri = "/api/speedtest/upload",
+                                               .method = HTTP_POST,
+                                               .handler =
+                                                   speedtest_upload_handler};
   httpd_register_uri_handler(s_server, &speedtest_ul_uri);
 
-  httpd_uri_t wifi_scan_uri = {.uri = "/api/wifi/scan",
-                               .method = HTTP_GET,
-                               .handler = wifi_scan_handler};
+  static const httpd_uri_t wifi_scan_uri = {.uri = "/api/wifi/scan",
+                                            .method = HTTP_GET,
+                                            .handler = wifi_scan_handler};
   httpd_register_uri_handler(s_server, &wifi_scan_uri);
 
-  httpd_uri_t wifi_config_uri = {.uri = "/api/wifi/config",
-                                 .method = HTTP_POST,
-                                 .handler = wifi_config_handler};
+  static const httpd_uri_t wifi_config_uri = {.uri = "/api/wifi/config",
+                                              .method = HTTP_POST,
+                                              .handler = wifi_config_handler};
   httpd_register_uri_handler(s_server, &wifi_config_uri);
 
-  httpd_uri_t wifi_config_get_uri = {.uri = "/api/wifi/config",
-                                     .method = HTTP_GET,
-                                     .handler = wifi_config_get_handler};
+  static const httpd_uri_t wifi_config_get_uri = {.uri = "/api/wifi/config",
+                                                  .method = HTTP_GET,
+                                                  .handler =
+                                                      wifi_config_get_handler};
   httpd_register_uri_handler(s_server, &wifi_config_get_uri);
 
-  httpd_uri_t device_name_uri = {.uri = "/api/device/name",
-                                 .method = HTTP_POST,
-                                 .handler = device_name_handler};
+  static const httpd_uri_t device_name_uri = {.uri = "/api/device/name",
+                                              .method = HTTP_POST,
+                                              .handler = device_name_handler};
   httpd_register_uri_handler(s_server, &device_name_uri);
 
-  httpd_uri_t hostname_uri = {.uri = "/api/device/hostname",
-                              .method = HTTP_POST,
-                              .handler = hostname_api_post_handler};
+  static const httpd_uri_t hostname_uri = {.uri = "/api/device/hostname",
+                                           .method = HTTP_POST,
+                                           .handler =
+                                               hostname_api_post_handler};
   httpd_register_uri_handler(s_server, &hostname_uri);
 
-  httpd_uri_t led_brightness_get_uri = {.uri = "/api/led/brightness",
-                                        .method = HTTP_GET,
-                                        .handler = led_brightness_get_handler};
+  static const httpd_uri_t led_brightness_get_uri = {
+      .uri = "/api/led/brightness",
+      .method = HTTP_GET,
+      .handler = led_brightness_get_handler};
   httpd_register_uri_handler(s_server, &led_brightness_get_uri);
 
-  httpd_uri_t led_brightness_post_uri = {.uri = "/api/led/brightness",
-                                         .method = HTTP_POST,
-                                         .handler =
-                                             led_brightness_post_handler};
+  static const httpd_uri_t led_brightness_post_uri = {
+      .uri = "/api/led/brightness",
+      .method = HTTP_POST,
+      .handler = led_brightness_post_handler};
   httpd_register_uri_handler(s_server, &led_brightness_post_uri);
 
 #ifdef CONFIG_PRODUCT_DSPBOX_PRO
-  httpd_uri_t vol_protect_get_uri = {.uri = "/api/audio/volume_protection",
-                                     .method = HTTP_GET,
-                                     .handler = volume_protection_get_handler};
+  static const httpd_uri_t vol_protect_get_uri = {
+      .uri = "/api/audio/volume_protection",
+      .method = HTTP_GET,
+      .handler = volume_protection_get_handler};
   httpd_register_uri_handler(s_server, &vol_protect_get_uri);
 
-  httpd_uri_t vol_protect_post_uri = {.uri = "/api/audio/volume_protection",
-                                      .method = HTTP_POST,
-                                      .handler =
-                                          volume_protection_post_handler};
+  static const httpd_uri_t vol_protect_post_uri = {
+      .uri = "/api/audio/volume_protection",
+      .method = HTTP_POST,
+      .handler = volume_protection_post_handler};
   httpd_register_uri_handler(s_server, &vol_protect_post_uri);
 
 #endif
 
-  httpd_uri_t channel_mode_get_uri = {.uri = "/api/audio/channel",
-                                      .method = HTTP_GET,
-                                      .handler = channel_mode_get_handler};
+  static const httpd_uri_t channel_mode_get_uri = {
+      .uri = "/api/audio/channel",
+      .method = HTTP_GET,
+      .handler = channel_mode_get_handler};
   httpd_register_uri_handler(s_server, &channel_mode_get_uri);
 
-  httpd_uri_t channel_mode_post_uri = {.uri = "/api/audio/channel",
-                                       .method = HTTP_POST,
-                                       .handler = channel_mode_post_handler};
+  static const httpd_uri_t channel_mode_post_uri = {
+      .uri = "/api/audio/channel",
+      .method = HTTP_POST,
+      .handler = channel_mode_post_handler};
   httpd_register_uri_handler(s_server, &channel_mode_post_uri);
 
 #if defined(CONFIG_PRODUCT_DSPBOX_PRO) && defined(CONFIG_DISPLAY_ENABLED)
-  httpd_uri_t display_sleep_get_uri = {.uri = "/api/display/sleep",
-                                       .method = HTTP_GET,
-                                       .handler = display_sleep_get_handler};
+  static const httpd_uri_t display_sleep_get_uri = {
+      .uri = "/api/display/sleep",
+      .method = HTTP_GET,
+      .handler = display_sleep_get_handler};
   httpd_register_uri_handler(s_server, &display_sleep_get_uri);
 
-  httpd_uri_t display_sleep_post_uri = {.uri = "/api/display/sleep",
-                                        .method = HTTP_POST,
-                                        .handler = display_sleep_post_handler};
+  static const httpd_uri_t display_sleep_post_uri = {
+      .uri = "/api/display/sleep",
+      .method = HTTP_POST,
+      .handler = display_sleep_post_handler};
   httpd_register_uri_handler(s_server, &display_sleep_post_uri);
 
-  httpd_uri_t display_title_get_uri = {.uri = "/api/display/title_mode",
-                                       .method = HTTP_GET,
-                                       .handler =
-                                           display_title_mode_get_handler};
+  static const httpd_uri_t display_title_get_uri = {
+      .uri = "/api/display/title_mode",
+      .method = HTTP_GET,
+      .handler = display_title_mode_get_handler};
   httpd_register_uri_handler(s_server, &display_title_get_uri);
 
-  httpd_uri_t display_title_post_uri = {.uri = "/api/display/title_mode",
-                                        .method = HTTP_POST,
-                                        .handler =
-                                            display_title_mode_post_handler};
+  static const httpd_uri_t display_title_post_uri = {
+      .uri = "/api/display/title_mode",
+      .method = HTTP_POST,
+      .handler = display_title_mode_post_handler};
   httpd_register_uri_handler(s_server, &display_title_post_uri);
 #endif
 
 #if defined(CONFIG_PRODUCT_DSPBOX_PRO) && defined(CONFIG_BT_SOC_UART_ENABLE)
-  httpd_uri_t bt_media_get_uri = {.uri = "/api/bt/media_display",
-                                  .method = HTTP_GET,
-                                  .handler = bt_media_display_get_handler};
+  static const httpd_uri_t bt_media_get_uri = {
+      .uri = "/api/bt/media_display",
+      .method = HTTP_GET,
+      .handler = bt_media_display_get_handler};
   httpd_register_uri_handler(s_server, &bt_media_get_uri);
 
-  httpd_uri_t bt_media_post_uri = {.uri = "/api/bt/media_display",
-                                   .method = HTTP_POST,
-                                   .handler = bt_media_display_post_handler};
+  static const httpd_uri_t bt_media_post_uri = {
+      .uri = "/api/bt/media_display",
+      .method = HTTP_POST,
+      .handler = bt_media_display_post_handler};
   httpd_register_uri_handler(s_server, &bt_media_post_uri);
 #endif
 
-  httpd_uri_t language_get_uri = {.uri = "/api/system/language",
-                                  .method = HTTP_GET,
-                                  .handler = language_get_handler};
+  static const httpd_uri_t language_get_uri = {.uri = "/api/system/language",
+                                               .method = HTTP_GET,
+                                               .handler = language_get_handler};
   httpd_register_uri_handler(s_server, &language_get_uri);
 
-  httpd_uri_t language_post_uri = {.uri = "/api/system/language",
-                                   .method = HTTP_POST,
-                                   .handler = language_post_handler};
+  static const httpd_uri_t language_post_uri = {.uri = "/api/system/language",
+                                                .method = HTTP_POST,
+                                                .handler =
+                                                    language_post_handler};
   httpd_register_uri_handler(s_server, &language_post_uri);
 
 #if defined(CONFIG_PRODUCT_ANYPLAY_CUBE) || defined(CONFIG_PRODUCT_DSPBOX_PRO)
-  const httpd_uri_t device_routes[] = {
+  static const httpd_uri_t device_routes[] = {
+      {.uri = "/api/device/airplay",
+       .method = HTTP_GET,
+       .handler = airplay_identity_api_get_handler},
+      {.uri = "/api/device/airplay",
+       .method = HTTP_POST,
+       .handler = airplay_identity_api_post_handler},
       {.uri = "/device-features.js",
        .method = HTTP_GET,
        .handler = device_features_js_handler},
@@ -2463,17 +2504,19 @@ esp_err_t web_server_start(uint16_t port) {
 #endif
 
 #ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
-  httpd_uri_t audio_sync_get_uri = {.uri = "/api/audio/sync",
-                                    .method = HTTP_GET,
-                                    .handler = audio_sync_get_handler};
+  static const httpd_uri_t audio_sync_get_uri = {.uri = "/api/audio/sync",
+                                                 .method = HTTP_GET,
+                                                 .handler =
+                                                     audio_sync_get_handler};
   httpd_register_uri_handler(s_server, &audio_sync_get_uri);
 
-  httpd_uri_t audio_sync_post_uri = {.uri = "/api/audio/sync",
-                                     .method = HTTP_POST,
-                                     .handler = audio_sync_post_handler};
+  static const httpd_uri_t audio_sync_post_uri = {.uri = "/api/audio/sync",
+                                                  .method = HTTP_POST,
+                                                  .handler =
+                                                      audio_sync_post_handler};
   httpd_register_uri_handler(s_server, &audio_sync_post_uri);
 
-  const httpd_uri_t bt_routes[] = {
+  static const httpd_uri_t bt_routes[] = {
       {.uri = "/eq", .method = HTTP_GET, .handler = software_eq_page_handler},
       {.uri = "/software-eq.js",
        .method = HTTP_GET,
@@ -2504,6 +2547,12 @@ esp_err_t web_server_start(uint16_t port) {
       {.uri = "/api/device/name-follow",
        .method = HTTP_GET,
        .handler = name_follow_api_get_handler},
+      {.uri = "/api/device/button",
+       .method = HTTP_GET,
+       .handler = cube_button_get_handler},
+      {.uri = "/api/device/button",
+       .method = HTTP_POST,
+       .handler = cube_button_post_handler},
       {.uri = "/api/device/name-follow",
        .method = HTTP_POST,
        .handler = name_follow_api_post_handler},
@@ -2541,90 +2590,98 @@ esp_err_t web_server_start(uint16_t port) {
 #endif
 
 #ifdef DAC_HAS_SUB_OFFSET
-  httpd_uri_t sub_offset_get_uri = {.uri = "/api/audio/sub",
-                                    .method = HTTP_GET,
-                                    .handler = sub_offset_get_handler};
+  static const httpd_uri_t sub_offset_get_uri = {.uri = "/api/audio/sub",
+                                                 .method = HTTP_GET,
+                                                 .handler =
+                                                     sub_offset_get_handler};
   httpd_register_uri_handler(s_server, &sub_offset_get_uri);
 
-  httpd_uri_t sub_offset_post_uri = {.uri = "/api/audio/sub",
-                                     .method = HTTP_POST,
-                                     .handler = sub_offset_post_handler};
+  static const httpd_uri_t sub_offset_post_uri = {.uri = "/api/audio/sub",
+                                                  .method = HTTP_POST,
+                                                  .handler =
+                                                      sub_offset_post_handler};
   httpd_register_uri_handler(s_server, &sub_offset_post_uri);
 #endif
 
 #ifdef CONFIG_DAC_TAS58XX
-  httpd_uri_t dual_mode_get_uri = {.uri = "/api/audio/dual",
-                                   .method = HTTP_GET,
-                                   .handler = dual_mode_get_handler};
+  static const httpd_uri_t dual_mode_get_uri = {.uri = "/api/audio/dual",
+                                                .method = HTTP_GET,
+                                                .handler =
+                                                    dual_mode_get_handler};
   httpd_register_uri_handler(s_server, &dual_mode_get_uri);
 
-  httpd_uri_t dual_mode_post_uri = {.uri = "/api/audio/dual",
-                                    .method = HTTP_POST,
-                                    .handler = dual_mode_post_handler};
+  static const httpd_uri_t dual_mode_post_uri = {.uri = "/api/audio/dual",
+                                                 .method = HTTP_POST,
+                                                 .handler =
+                                                     dual_mode_post_handler};
   httpd_register_uri_handler(s_server, &dual_mode_post_uri);
 
-  httpd_uri_t biamp_get_uri = {.uri = "/api/audio/biamp",
-                               .method = HTTP_GET,
-                               .handler = biamp_get_handler};
+  static const httpd_uri_t biamp_get_uri = {.uri = "/api/audio/biamp",
+                                            .method = HTTP_GET,
+                                            .handler = biamp_get_handler};
   httpd_register_uri_handler(s_server, &biamp_get_uri);
 
-  httpd_uri_t biamp_post_uri = {.uri = "/api/audio/biamp",
-                                .method = HTTP_POST,
-                                .handler = biamp_post_handler};
+  static const httpd_uri_t biamp_post_uri = {.uri = "/api/audio/biamp",
+                                             .method = HTTP_POST,
+                                             .handler = biamp_post_handler};
   httpd_register_uri_handler(s_server, &biamp_post_uri);
 #endif
 
-  httpd_uri_t ota_uri = {.uri = "/api/ota/update",
-                         .method = HTTP_POST,
-                         .handler = ota_update_handler};
+  static const httpd_uri_t ota_uri = {.uri = "/api/ota/update",
+                                      .method = HTTP_POST,
+                                      .handler = ota_update_handler};
   httpd_register_uri_handler(s_server, &ota_uri);
 
-  httpd_uri_t system_info_uri = {.uri = "/api/system/info",
-                                 .method = HTTP_GET,
-                                 .handler = system_info_handler};
+  static const httpd_uri_t system_info_uri = {.uri = "/api/system/info",
+                                              .method = HTTP_GET,
+                                              .handler = system_info_handler};
   httpd_register_uri_handler(s_server, &system_info_uri);
 
-  httpd_uri_t system_restart_uri = {.uri = "/api/system/restart",
-                                    .method = HTTP_POST,
-                                    .handler = system_restart_handler};
+  static const httpd_uri_t system_restart_uri = {.uri = "/api/system/restart",
+                                                 .method = HTTP_POST,
+                                                 .handler =
+                                                     system_restart_handler};
   httpd_register_uri_handler(s_server, &system_restart_uri);
 
-  httpd_uri_t system_restart_get_uri = {.uri = "/api/system/restart",
-                                        .method = HTTP_GET,
-                                        .handler = system_restart_handler};
+  static const httpd_uri_t system_restart_get_uri = {
+      .uri = "/api/system/restart",
+      .method = HTTP_GET,
+      .handler = system_restart_handler};
   httpd_register_uri_handler(s_server, &system_restart_get_uri);
 
   // File management API
-  httpd_uri_t fs_upload_uri = {.uri = "/api/fs/upload",
-                               .method = HTTP_POST,
-                               .handler = fs_upload_handler};
+  static const httpd_uri_t fs_upload_uri = {.uri = "/api/fs/upload",
+                                            .method = HTTP_POST,
+                                            .handler = fs_upload_handler};
   httpd_register_uri_handler(s_server, &fs_upload_uri);
 
-  httpd_uri_t fs_delete_uri = {.uri = "/api/fs/delete",
-                               .method = HTTP_POST,
-                               .handler = fs_delete_handler};
+  static const httpd_uri_t fs_delete_uri = {.uri = "/api/fs/delete",
+                                            .method = HTTP_POST,
+                                            .handler = fs_delete_handler};
   httpd_register_uri_handler(s_server, &fs_delete_uri);
 
-  httpd_uri_t fs_list_uri = {
+  static const httpd_uri_t fs_list_uri = {
       .uri = "/api/fs/list", .method = HTTP_GET, .handler = fs_list_handler};
   httpd_register_uri_handler(s_server, &fs_list_uri);
 
   // Captive portal detection endpoints
   // Apple iOS/macOS
-  httpd_uri_t apple_captive1 = {.uri = "/hotspot-detect.html",
-                                .method = HTTP_GET,
-                                .handler = captive_apple_handler};
+  static const httpd_uri_t apple_captive1 = {.uri = "/hotspot-detect.html",
+                                             .method = HTTP_GET,
+                                             .handler = captive_apple_handler};
   httpd_register_uri_handler(s_server, &apple_captive1);
 
-  httpd_uri_t apple_captive2 = {.uri = "/library/test/success.html",
-                                .method = HTTP_GET,
-                                .handler = captive_apple_handler};
+  static const httpd_uri_t apple_captive2 = {.uri =
+                                                 "/library/test/success.html",
+                                             .method = HTTP_GET,
+                                             .handler = captive_apple_handler};
   httpd_register_uri_handler(s_server, &apple_captive2);
 
   // Android
-  httpd_uri_t android_captive = {.uri = "/generate_204",
-                                 .method = HTTP_GET,
-                                 .handler = captive_android_handler};
+  static const httpd_uri_t android_captive = {.uri = "/generate_204",
+                                              .method = HTTP_GET,
+                                              .handler =
+                                                  captive_android_handler};
   httpd_register_uri_handler(s_server, &android_captive);
 
   // Windows
@@ -2636,15 +2693,15 @@ esp_err_t web_server_start(uint16_t port) {
   httpd_register_uri_handler(s_server, &windows_captive);
 
 #ifdef CONFIG_DAC_TAS58XX
-  httpd_uri_t eq_page_uri = {
+  static const httpd_uri_t eq_page_uri = {
       .uri = "/eq", .method = HTTP_GET, .handler = eq_page_handler};
   httpd_register_uri_handler(s_server, &eq_page_uri);
 
-  httpd_uri_t eq_get_uri = {
+  static const httpd_uri_t eq_get_uri = {
       .uri = "/api/eq", .method = HTTP_GET, .handler = eq_get_handler};
   httpd_register_uri_handler(s_server, &eq_get_uri);
 
-  httpd_uri_t eq_post_uri = {
+  static const httpd_uri_t eq_post_uri = {
       .uri = "/api/eq", .method = HTTP_POST, .handler = eq_post_handler};
   httpd_register_uri_handler(s_server, &eq_post_uri);
 #endif

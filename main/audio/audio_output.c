@@ -13,6 +13,7 @@
 #ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
 #include "software_eq.h"
 #include "calibration.h"
+#include "bt_uart.h"
 #endif
 #include "driver/i2s_std.h"
 #include "driver/gpio.h"
@@ -327,7 +328,14 @@ static void playback_task(void *arg) {
 #ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
     bool calibration_pcm =
         cube_calibration_fill(pcm, FRAME_SAMPLES, playback_rate, samples > 0);
-    if (calibration_pcm)
+    bool idle_pcm = false;
+    if (!calibration_pcm
+#ifdef CONFIG_ANYPLAY_CUBE_USB_HOST
+        && !output_route_is_usb()
+#endif
+    )
+      idle_pcm = bt_uart_fill_idle_silence(pcm, FRAME_SAMPLES, calibration_pcm);
+    if (calibration_pcm || idle_pcm)
       samples = FRAME_SAMPLES;
 #endif
     if (samples > 0) {
@@ -335,7 +343,7 @@ static void playback_task(void *arg) {
       size_t play_samples = samples;
       if (
 #ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
-          !calibration_pcm &&
+          !calibration_pcm && !idle_pcm &&
 #endif
           audio_resample_is_active()) {
         play_samples = audio_resample_process(pcm, samples, resample_buf,
@@ -343,7 +351,7 @@ static void playback_task(void *arg) {
         play_buf = resample_buf;
       }
 #ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
-      if (!calibration_pcm)
+      if (!calibration_pcm && !idle_pcm)
         software_eq_process(play_buf, play_samples);
       // Analyze before volume so the logo keeps its color/brightness response
       // when software volume changes. Silence still turns the logo off.

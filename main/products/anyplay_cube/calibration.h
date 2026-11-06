@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 void cube_calibration_init(void);
+bool cube_calibration_active(void);
 /* Called only by the existing I2S writer; no second output task. */
 bool cube_calibration_fill(int16_t *stereo, size_t frames, uint32_t rate,
                            bool source_has_pcm);

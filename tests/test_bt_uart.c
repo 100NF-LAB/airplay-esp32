@@ -32,6 +32,8 @@ struct host_queue { unsigned capacity, item_size, count; unsigned char *bytes; }
 static uint64_t host_time = 100000;
 static uint8_t host_night_limit = 100;
 static unsigned host_user_volume_changes;
+static bool host_calibration;
+bool cube_calibration_active(void) { return host_calibration; }
 uint8_t night_mode_limit_steps(uint8_t requested, uint8_t maximum) {
   uint8_t limit = host_night_limit * maximum / 100;
   return requested > limit ? limit : requested;
@@ -55,6 +57,12 @@ static bool named_connected;
 static char named_address[18], named_speaker[97];
 void name_follow_peer_update(bool active, const char *address, const char *name) {
   named_connected=active;strlcpy(named_address,address,sizeof(named_address));strlcpy(named_speaker,name,sizeof(named_speaker));
+}
+static bool identity_connected;
+static char identity_battery[24];
+void airplay_identity_bt_update(bool active, const char *battery) {
+  identity_connected = active;
+  strlcpy(identity_battery, battery ? battery : "", sizeof(identity_battery));
 }
 QueueHandle_t xQueueCreate(unsigned capacity, unsigned item_size) {
   struct host_queue *q = calloc(1, sizeof(*q)); assert(q);
@@ -101,6 +109,12 @@ static void seed_cache(cache_t *cache, const char *text) {
   cJSON *j = cJSON_Parse(text); assert(j); cache_set(cache, j); cJSON_Delete(j);
 }
 static void reset_test(void) {
+  factory_resetting = has_factory_reset = false; factory_host = 0;
+  host_calibration = false;
+  host_bt_nvs_open_error = host_bt_nvs_set_error = 0;
+  host_bt_nvs_commit_error = 0; host_bt_awake_exists = false;
+  host_bt_awake_saved = host_bt_awake_pending = 0;
+  keep_awake = false; output_enabled = true;
   host_night_limit = 100; host_user_volume_changes = 0;
   reset_link("0123456789abcdef");
   host_time += 10000; written_count = 0;
@@ -524,6 +538,206 @@ static void test_source_identity(void) {
   assert(!flow.active && !ack); /* Preserve somebody else's staged changes. */
 }
 
+static void test_keep_awake(void) {
+  reset_test(); seed_connected();
+  int16_t pcm[8] = {1, -2, 3, -4, 5, -6, 7, -8};
+  assert(!keep_awake && !bt_uart_fill_idle_silence(pcm, 4, false));
+  cJSON *settings = cJSON_Parse("{\"keep_awake\":true}");
+  assert(valid_settings(settings));
+  assert(save_local_settings(settings) == ESP_OK); cJSON_Delete(settings);
+  assert(keep_awake && !desired_playing && !track.playing);
+  keep_awake = false; load_settings(); assert(keep_awake);
+  assert(!bt_uart_fill_idle_silence(pcm, 4, true) && pcm[0] == 1);
+  assert(bt_uart_fill_idle_silence(pcm, 4, false));
+  for (unsigned i = 0; i < 8; ++i) assert(pcm[i] == 0);
+  run_steps(1); assert(ack && !strcmp(ack->cmd, "stream.start"));
+  response("done", "{}");
+  replace(caches[0].data, "stream_state", cJSON_CreateString("running"));
+  caches[0].wanted = false;
+  bt_uart_set_playing(true); pcm[0] = 123;
+  assert(!bt_uart_fill_idle_silence(pcm, 4, false) && pcm[0] == 123);
+  run_steps(1); assert(!ack); /* No suspend/start across real playback. */
+  bt_uart_set_playing(false); run_steps(1); assert(!ack);
+  cJSON *status = bt_uart_get_cache("status", NULL);
+  assert(cJSON_IsFalse(field(status, "desired_playing")));
+  assert(cJSON_IsTrue(field(status, "keep_awake_active"))); cJSON_Delete(status);
+  settings = cJSON_Parse("{\"keep_awake\":false}");
+  host_bt_nvs_commit_error = -5;
+  assert(save_local_settings(settings) == -5 && keep_awake);
+  host_bt_nvs_commit_error = 0;
+  assert(save_local_settings(settings) == ESP_OK && !keep_awake);
+  cJSON_Delete(settings); run_steps(1);
+  assert(ack && !strcmp(ack->cmd, "stream.stop"));
+
+  reset_test(); seed_connected(); keep_awake = true;
+  bt_uart_set_output_enabled(false);
+  replace(caches[0].data, "stream_state", cJSON_CreateString("running"));
+  run_steps(1); assert(ack && !strcmp(ack->cmd, "stream.stop"));
+  response("done", "{}");
+  seed_connected(); caches[0].wanted = false; /* Confirmed idle stream. */
+  run_steps(10); assert(!ack && !request_exists("stream.start"));
+  bt_uart_set_playing(true); run_steps(10);
+  assert(!ack && !request_exists("stream.start"));
+  bt_uart_set_playing(false);
+  bt_uart_set_output_enabled(true); bt_uart_output_progress(44100, 16);
+  run_steps(1); assert(ack && !strcmp(ack->cmd, "stream.start"));
+  reset_test(); seed_connected(); keep_awake = true; format_ok = false;
+  run_steps(1); assert(!ack);
+  reset_test(); seed_connected(); keep_awake = true;
+  auto_connect = true; strlcpy(last_peer, "68:52:10:73:8F:22", sizeof(last_peer));
+  uint32_t id; assert(bt_uart_submit("bt.disconnect", NULL, &id) == ESP_OK);
+  run_steps(1); assert(ack && !strcmp(ack->cmd, "bt.disconnect"));
+  response("done", "{}");
+  run_steps(1); assert(ack && !strcmp(ack->cmd, "status.get"));
+  response("done", "{\"ready\":true,\"bt_state\":\"disconnected\",\"conn_id\":1,\"stream_state\":\"idle\"}");
+  for (unsigned i = 0; i < 3; ++i) {
+    host_time += 30000; last_rx = last_status = host_time;
+    if (i == 1) bt_uart_set_playing(true);
+    run_steps(10);
+    assert(manual_disconnect && !ack && !request_exists("bt.connect") &&
+           !request_exists("stream.start"));
+  }
+}
+
+static void test_keep_awake_save_failures(void) {
+  reset_test();
+  for (unsigned attempt = 0; attempt < 2; ++attempt) {
+    bool enabled = attempt == 0;
+    cJSON *settings = cJSON_CreateObject();
+    cJSON_AddBoolToObject(settings, "keep_awake", enabled);
+    bool previous = keep_awake;
+    uint32_t epoch = play_epoch;
+    host_bt_nvs_open_error = -3;
+    assert(save_local_settings(settings) == -3 && keep_awake == previous);
+    host_bt_nvs_open_error = 0; host_bt_nvs_set_error = -4;
+    assert(save_local_settings(settings) == -4 && keep_awake == previous);
+    host_bt_nvs_set_error = 0; host_bt_nvs_commit_error = -5;
+    assert(save_local_settings(settings) == -5 && keep_awake == previous);
+    assert(play_epoch == epoch && host_bt_awake_saved == (uint8_t)previous);
+    host_bt_nvs_commit_error = 0;
+    assert(save_local_settings(settings) == ESP_OK && keep_awake == enabled);
+    assert(host_bt_awake_exists && host_bt_awake_saved == enabled);
+    assert(play_epoch == epoch + 1);
+    cJSON_Delete(settings);
+  }
+}
+
+static void test_battery_cache(void) {
+  reset_test(); seed_connected();
+  cJSON *status = bt_uart_get_cache("status", NULL);
+  assert(cJSON_IsFalse(field(field(status, "battery"), "supported")));
+  cJSON_Delete(status);
+  has_battery = true;
+  run_steps(1); assert(ack && ack->purpose == BATTERY);
+  response("done", "{\"conn_id\":1,\"supported\":true,\"state\":\"warning\",\"updated_ms\":\"1234\"}");
+  update_peer_name(); assert(identity_connected && !strcmp(identity_battery, "warning"));
+  assert(!strcmp(current_battery_state(), "warning"));
+  parse_message("{\"v\":1,\"type\":\"evt\",\"boot\":\"0123456789abcdef\",\"seq\":1,\"event\":\"bt.battery.changed\",\"data\":{\"conn_id\":2,\"supported\":true,\"state\":\"critical\",\"updated_ms\":\"1235\"}}");
+  assert(!strcmp(current_battery_state(), "warning"));
+  parse_message("{\"v\":1,\"type\":\"evt\",\"boot\":\"0123456789abcdef\",\"seq\":2,\"event\":\"bt.battery.changed\",\"data\":{\"conn_id\":1,\"supported\":true,\"state\":\"invalid\",\"updated_ms\":\"1235\"}}");
+  assert(!strcmp(current_battery_state(), "warning"));
+  parse_message("{\"v\":1,\"type\":\"evt\",\"boot\":\"0123456789abcdef\",\"seq\":3,\"event\":\"bt.battery.changed\",\"data\":{\"conn_id\":1,\"supported\":true,\"state\":null,\"updated_ms\":null}}");
+  update_peer_name(); assert(identity_connected && !identity_battery[0]);
+  assert(!current_battery_state()[0] && cJSON_IsNull(field(battery_cache.data, "state")));
+  assert(cJSON_IsTrue(field(battery_cache.data, "supported")));
+  parse_message("{\"v\":1,\"type\":\"evt\",\"boot\":\"0123456789abcdef\",\"seq\":4,\"event\":\"bt.battery.changed\",\"data\":{\"conn_id\":1,\"supported\":false,\"state\":null,\"updated_ms\":null}}");
+  assert(!current_battery_state()[0]);
+  cache_set(&battery_cache, NULL); last_battery_poll = host_time;
+  run_steps(1); assert(!ack); /* Missing/failed read does not busy-poll. */
+  seed_cache(&battery_cache, "{\"conn_id\":1,\"supported\":true,\"state\":\"critical\"}");
+  status = bt_uart_get_cache("status", NULL);
+  assert(!strcmp(str(field(status, "battery"), "state"), "critical")); cJSON_Delete(status);
+  cJSON *disconnected = cJSON_Parse("{\"ready\":true,\"bt_state\":\"disconnected\",\"conn_id\":1}");
+  update_summary(disconnected); cJSON_Delete(disconnected); update_peer_name();
+  assert(!battery_cache.data && !identity_connected && !identity_battery[0]);
+  status = bt_uart_get_cache("status", NULL);
+  assert(cJSON_IsNull(field(field(status, "battery"), "state"))); cJSON_Delete(status);
+}
+
+static void test_stale_battery_query(void) {
+  reset_test(); seed_connected(); has_battery = true;
+  run_steps(1); assert(ack && ack->purpose == BATTERY && ack->conn == 1);
+  cJSON *summary = cJSON_Parse("{\"ready\":true,\"bt_state\":\"connected\",\"conn_id\":2,\"peer\":\"11:22:33:44:55:66\",\"stream_state\":\"idle\"}");
+  update_summary(summary); cJSON_Delete(summary);
+  parse_message("{\"v\":1,\"type\":\"evt\",\"boot\":\"0123456789abcdef\",\"seq\":1,\"event\":\"bt.battery.changed\",\"data\":{\"conn_id\":2,\"supported\":true,\"state\":\"critical\",\"updated_ms\":\"2000\"}}");
+  assert(!strcmp(current_battery_state(), "critical"));
+  response("done", "{\"conn_id\":1,\"supported\":true,\"state\":\"normal\",\"updated_ms\":\"1900\"}");
+  assert(!ack && num(battery_cache.data, "conn_id") == 2);
+  update_peer_name(); assert(identity_connected && !strcmp(identity_battery, "critical"));
+}
+
+static void test_button_bluetooth_intents(void) {
+  reset_test(); seed_connected();
+  uint32_t first, second;
+  assert(bt_uart_submit("keep_awake.toggle", NULL, &first)==ESP_OK);
+  assert(bt_uart_submit("keep_awake.toggle", NULL, &second)==ESP_OK);
+  run_steps(2);assert(!keep_awake&&cJSON_IsFalse(field(host_find(second)->result,"keep_awake")));
+  host_bt_nvs_commit_error=-5;
+  assert(bt_uart_submit("keep_awake.toggle",NULL,&first)==ESP_OK);run_steps(1);
+  assert(!keep_awake&&!strcmp(host_find(first)->state,"failed"));host_bt_nvs_commit_error=0;
+  host_calibration=true;
+  assert(bt_uart_submit("reconnect_last",NULL,&first)==ESP_OK);run_steps(1);assert(!strcmp(str(host_find(first)->error,"code"),"BUSY"));
+  assert(bt_uart_submit("bt.disconnect",NULL,&first)==ESP_OK);run_steps(1);assert(!manual_disconnect&&!ack);
+  host_calibration=false;flow.active=true;
+  assert(bt_uart_submit("keep_awake.toggle",NULL,&first)==ESP_OK);run_steps(1);assert(!strcmp(str(host_find(first)->error,"code"),"BUSY"));flow.active=false;
+  assert(bt_uart_submit("reconnect_last",NULL,&first)==ESP_OK);run_steps(1);assert(!strcmp(str(host_find(first)->error,"code"),"NO_LAST_PEER"));
+  strlcpy(last_peer,"68:52:10:73:8F:22",sizeof(last_peer));manual_disconnect=true;
+  replace(caches[0].data,"stream_state",cJSON_CreateString("running"));
+  assert(bt_uart_submit("reconnect_last",NULL,&first)==ESP_OK);run_steps(2);
+  assert(ack&&!strcmp(ack->cmd,"stream.stop")&&!auto_connect&&!manual_disconnect);
+  response("done","{}");run_steps(1);assert(ack&&!strcmp(ack->cmd,"bt.disconnect"));
+  response("done","{}");run_steps(1);assert(ack&&!strcmp(ack->cmd,"status.get"));
+  response("done","{\"ready\":true,\"bt_state\":\"disconnecting\",\"conn_id\":1,\"stream_state\":\"idle\"}");
+  host_time+=200;run_steps(1);assert(ack&&!strcmp(ack->cmd,"status.get"));
+  response("done","{\"ready\":true,\"bt_state\":\"disconnected\",\"conn_id\":1,\"stream_state\":\"idle\"}");
+  host_time+=200;run_steps(1);assert(ack&&!strcmp(ack->cmd,"bt.connect")&&!strcmp(str(ack->args,"address"),last_peer));
+  response("done","{}");assert(!reconnect_host&&!auto_connect&&!strcmp(host_find(first)->state,"done"));
+  reset_test();strlcpy(last_peer,"68:52:10:73:8F:22",sizeof(last_peer));
+  assert(bt_uart_submit("reconnect_last",NULL,&first)==ESP_OK);run_steps(2);assert(ack&&!strcmp(ack->cmd,"bt.connect"));
+  response("error","{}");assert(!reconnect_host&&!strcmp(host_find(first)->state,"failed")&&inhibit[0]);
+  reset_test();seed_connected();strlcpy(last_peer,"68:52:10:73:8F:22",sizeof(last_peer));
+  assert(bt_uart_submit("reconnect_last",NULL,&first)==ESP_OK);run_steps(1);
+  assert(bt_uart_submit("bt.disconnect",NULL,&second)==ESP_OK);run_steps(1);
+  assert(manual_disconnect&&!reconnect_host&&!strcmp(str(host_find(first)->error,"code"),"CANCELLED"));
+  assert(ack&&!strcmp(ack->cmd,"bt.disconnect"));
+
+  /* A stream stop from an old connection must end the reconnect safely. */
+  reset_test();seed_connected();strlcpy(last_peer,"68:52:10:73:8F:22",sizeof(last_peer));
+  replace(caches[0].data,"stream_state",cJSON_CreateString("running"));
+  assert(bt_uart_submit("reconnect_last",NULL,&first)==ESP_OK);run_steps(2);
+  assert(ack&&ack->purpose==RECONNECT);++conn_id;
+  response("done","{}");
+  assert(!reconnect_host&&!strcmp(inhibit,"RECONNECT_FAILED"));
+  assert(!strcmp(str(host_find(first)->error,"code"),"CONNECTION_CHANGED"));
+
+  /* A cancelled in-flight completion cannot resume the old reconnect. */
+  reset_test();seed_connected();strlcpy(last_peer,"68:52:10:73:8F:22",sizeof(last_peer));
+  assert(bt_uart_submit("reconnect_last",NULL,&first)==ESP_OK);run_steps(2);
+  assert(ack&&!strcmp(ack->cmd,"bt.disconnect"));
+  reconnect_deadline=host_time;run_steps(1);
+  assert(!reconnect_host&&!strcmp(str(host_find(first)->error,"code"),"TIMEOUT"));
+  response("done","{}");
+  assert(!reconnect_host&&!strcmp(host_find(first)->state,"failed"));
+}
+
+static void test_factory_recovery(void) {
+  uint32_t op;
+  reset_test();
+  assert(bt_uart_submit("system.factory_reset", NULL, &op) == ESP_OK);
+  run_steps(1);
+  assert(!factory_resetting && !strcmp(host_find(op)->state, "failed"));
+  reset_test(); has_factory_reset = true; seed_connected();
+  assert(bt_uart_submit("system.factory_reset", NULL, &op) == ESP_OK);
+  run_steps(2);
+  assert(factory_resetting && !factory_host);
+  assert(ack && !strcmp(ack->cmd, "system.factory_reset") && cJSON_IsTrue(field(ack->args,"confirm")));
+  response("accepted", "{\"op_id\":44,\"timeout_ms\":15000}");
+  parse_message("{\"v\":1,\"type\":\"evt\",\"boot\":\"0123456789abcdef\",\"event\":\"op.complete\",\"seq\":1,\"data\":{\"op_id\":44,\"request_id\":10,\"cmd\":\"system.factory_reset\",\"ok\":true,\"result\":{}}}");
+  assert(!strcmp(host_find(op)->state,"done"));
+  run_steps(3); assert(!ack && factory_resetting);
+  bt_uart_recovery_cancel(); assert(!factory_resetting);
+}
+
 int main(void) {
   assert(bt_uart_init() == ESP_OK);
   test_exact_frame_retry(); test_partial_crc_and_restart_handshake(); test_pairing_priority(); test_missing_completion_recovery();
@@ -539,5 +753,7 @@ int main(void) {
   test_connected_name_identity();
   test_night_physical_volume();
   test_source_identity();
+  test_keep_awake(); test_keep_awake_save_failures(); test_battery_cache(); test_stale_battery_query();
+  test_button_bluetooth_intents(); test_factory_recovery();
   puts("Bluetooth UART coordinator tests passed"); return 0;
 }

@@ -10,6 +10,7 @@
 #include "wifi.h"
 #include "settings.h"
 #include "hostname.h"
+#include "airplay_identity.h"
 
 static const char *TAG = "mdns_airplay";
 static bool s_network_mdns_ready;
@@ -52,10 +53,6 @@ static void instance_name_copy(char *out, size_t size, const char *source) {
 #else
 #define AIRPLAY_METADATA_TYPES "0,2"
 #endif
-
-// Model identifier - AudioAccessory for speaker appearance
-// AppleTV3,2 = Apple TV, AudioAccessory5,1 = HomePod mini (speaker)
-#define AIRPLAY_MODEL "AudioAccessory5,1"
 
 esp_err_t mdns_network_init(uint16_t http_port) {
   if (!s_network_mdns_ready) {
@@ -112,7 +109,8 @@ void mdns_airplay_init(void) {
 
   // AirPlay's user-facing name stays UTF-8 and is independent of the stable
   // network hostname used by the product label and DHCP.
-  settings_get_device_name(device_name, sizeof(device_name));
+  if (airplay_identity_get_name(device_name, sizeof(device_name)) != ESP_OK)
+    settings_get_device_name(device_name, sizeof(device_name));
 #ifndef CONFIG_AIRPLAY_FORCE_V1
   char instance[64];
   instance_name_copy(instance, sizeof(instance), device_name);
@@ -148,7 +146,7 @@ void mdns_airplay_init(void) {
       {"deviceid", device_id},
       {"features", features_str},
       {"flags", AIRPLAY_FLAGS},
-      {"model", AIRPLAY_MODEL},
+      {"model", airplay_identity_get_model()},
       {"pk", pk_str},
       {"pi", "00000000-0000-0000-0000-000000000000"}, // Pairing identity UUID
       {"srcvers", AIRPLAY_SOURCE_VERSION},
@@ -176,7 +174,7 @@ void mdns_airplay_init(void) {
   // AirPlay v1 (classic RAOP): match squeezelite-esp32 txt record format.
   // No features, no pk, no HAP pairing — just classic RAOP fields.
   mdns_txt_item_t raop_txt[] = {
-      {"am", AIRPLAY_MODEL},
+      {"am", airplay_identity_get_model()},
       {"tp", "UDP"},                  // Transport protocol
       {"sm", "false"},                // Sharing mode
       {"sv", "false"},                // Server version (unused)
@@ -196,7 +194,7 @@ void mdns_airplay_init(void) {
   // AirPlay 2 FairPlay/MFi-SAP. ek=1 advertises that an RSA-encrypted key
   // can be supplied via SDP rsaaeskey: at ANNOUNCE time.
   mdns_txt_item_t raop_txt[] = {
-      {"am", AIRPLAY_MODEL},
+      {"am", airplay_identity_get_model()},
       {"cn", "0,1,2,3"},              // Audio codecs: PCM, ALAC, AAC, AAC-ELD
       {"da", "true"},                 // Digest auth
       {"ek", "1"},                    // Encryption key available (RSA)
@@ -224,29 +222,42 @@ void mdns_airplay_init(void) {
 }
 
 esp_err_t mdns_airplay_update_name(const char *device_name) {
-  if (!device_name || !device_name[0])
+  return mdns_airplay_update_identity(device_name, device_name,
+                                      airplay_identity_get_model());
+}
+
+esp_err_t mdns_airplay_update_identity(const char *base_name,
+                                       const char *airplay_name,
+                                       const char *model) {
+  if (!base_name || !base_name[0] || !airplay_name || !airplay_name[0] ||
+      !model || !model[0])
     return ESP_ERR_INVALID_ARG;
   if (!s_network_mdns_ready || !s_raop_service_ready || !s_http_service_ready)
     return ESP_ERR_INVALID_STATE;
   /* A DNS-SD instance is one label. Reserve the RAOP MAC@ prefix and never
    * split a UTF-8 code point when the saved friendly name is longer. */
-  char instance[64], raop[64];
-  instance_name_copy(instance, sizeof(instance), device_name);
+  char instance[64], raop[64], http_instance[64];
+  instance_name_copy(instance, sizeof(instance), airplay_name);
+  instance_name_copy(http_instance, sizeof(http_instance), base_name);
   uint8_t mac[6];
   esp_err_t err = esp_read_mac(mac, ESP_MAC_WIFI_STA);
   if (err != ESP_OK)
     return err;
   snprintf(raop, sizeof(raop), "%02X%02X%02X%02X%02X%02X@", mac[0], mac[1],
            mac[2], mac[3], mac[4], mac[5]);
-  instance_name_copy(raop + 13, sizeof(raop) - 13, device_name);
-  err = mdns_service_instance_name_set("_raop", "_tcp", raop);
+  instance_name_copy(raop + 13, sizeof(raop) - 13, airplay_name);
+  err = mdns_service_txt_item_set("_raop", "_tcp", "am", model);
+  if (err == ESP_OK)
+    err = mdns_service_instance_name_set("_raop", "_tcp", raop);
 #ifndef CONFIG_AIRPLAY_FORCE_V1
   if (!s_airplay_service_ready)
     return ESP_ERR_INVALID_STATE;
   if (err == ESP_OK)
+    err = mdns_service_txt_item_set("_airplay", "_tcp", "model", model);
+  if (err == ESP_OK)
     err = mdns_service_instance_name_set("_airplay", "_tcp", instance);
 #endif
   if (err == ESP_OK)
-    err = mdns_service_instance_name_set("_http", "_tcp", instance);
+    err = mdns_service_instance_name_set("_http", "_tcp", http_instance);
   return err;
 }

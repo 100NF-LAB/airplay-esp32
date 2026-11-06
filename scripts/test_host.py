@@ -70,8 +70,14 @@ def main() -> int:
         common = [ROOT / "main", ROOT / "main/products", ROOT / "main/products/anyplay_cube",
                   ROOT / "main/products/dspbox_pro", ROOT / "main/services"]
         tests = [
+            ("test_button_gesture", common, [], []),
+            ("test_cube_button", [ROOT / "tests/button_host",
+                                  ROOT / "tests/hostname_api_host", ROOT / "tests/bt_uart_host", *common, cjson],
+             [cjson / "cJSON.c"], ["-DCONFIG_PRODUCT_ANYPLAY_CUBE=1"]),
             ("test_logo_delay", common, [], []),
             ("test_cube_hardware", common, [], []),
+            ("test_cube_factory_reset", [ROOT / "tests/button_host", ROOT / "tests/bt_uart_host", *common, cjson],
+             [cjson / "cJSON.c"], []),
             ("test_software_eq_dsp", [ROOT / "main/audio"], [], []),
             ("test_software_eq_service", [ROOT / "tests/software_eq_host", ROOT / "main/audio", cjson],
              [cjson / "cJSON.c"], []),
@@ -84,7 +90,7 @@ def main() -> int:
             ("test_time_night", [ROOT / "tests/time_night_host", ROOT / "tests/hostname_api_host",
                                   ROOT / "tests/bt_uart_host", *common, cjson], [cjson / "cJSON.c"], []),
             ("test_bt_output_policy", common, [], []),
-            ("test_bt_uart", [ROOT / "tests/bt_uart_host", *common, cjson],
+            ("test_bt_uart", [ROOT / "tests/bt_uart_host", ROOT / "tests/hostname_api_host", *common, cjson],
              [ROOT / "main/products/anyplay_cube/uart_frame.c", cjson / "cJSON.c"], ["-DCONFIG_PRODUCT_ANYPLAY_CUBE=1"]),
             ("test_runtime_volume_protection", common, [], []),
             ("test_name_follow", [ROOT / "tests/name_follow_host", ROOT / "tests/hostname_api_host",
@@ -114,6 +120,9 @@ def main() -> int:
             subprocess.run([str(binary)], cwd=ROOT, check=True)
         subprocess.run([sys.executable, str(ROOT / "tests/run_led_night.py"),
                         "--cc", args.cc or compiler[0]], cwd=ROOT, check=True)
+        subprocess.run([sys.executable, str(ROOT / "tests/run_airplay_identity.py"),
+                        "--cc", args.cc or compiler[0], "--cjson", str(cjson)],
+                       cwd=ROOT, check=True)
         print(f"All {len(tests)} host test programs and LED runtime checks passed.")
         return 0
     except (OSError, ValueError, subprocess.CalledProcessError) as error:

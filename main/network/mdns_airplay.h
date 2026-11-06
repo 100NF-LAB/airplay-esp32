@@ -22,3 +22,10 @@ void mdns_airplay_init(void);
  * remove services, or interrupt active playback. May be retried before ready.
  */
 esp_err_t mdns_airplay_update_name(const char *device_name);
+
+/** Publish the current runtime appearance without changing hostname or audio.
+ * HTTP retains the base name; only AirPlay/RAOP use the decorated name.
+ */
+esp_err_t mdns_airplay_update_identity(const char *base_name,
+                                       const char *airplay_name,
+                                       const char *model);

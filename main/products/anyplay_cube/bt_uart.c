@@ -20,6 +20,8 @@
 #include "esp_timer.h"
 #ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
 #include "esp_mac.h"
+#include "airplay_identity.h"
+#include "calibration.h"
 #endif
 #include "nvs.h"
 #include "freertos/FreeRTOS.h"
@@ -71,7 +73,9 @@ typedef enum {
   VOLUME,
   GAIN,
   RECOVER,
-  TRACK
+  TRACK,
+  BATTERY,
+  RECONNECT
 } purpose_t;
 typedef struct request {
   char cmd[40];
@@ -128,6 +132,7 @@ static bool identity_attempted;
 #endif
 static uint32_t play_epoch; /* Lock-free callback intent counter. */
 static bool desired_playing;
+static bool keep_awake;
 static bool output_enabled = true;
 static bool output_quiet = true;
 static int32_t airplay_mdb = -30000;
@@ -137,8 +142,17 @@ static int32_t last_airplay_mdb = INT32_MIN;
 static int manual_stream = -1;
 static uint32_t stream_host;
 static uint32_t connect_host;
+static uint32_t reconnect_host;
+static unsigned reconnect_phase;
+static uint64_t reconnect_deadline, reconnect_poll_at;
+static char reconnect_peer[18];
 static cache_t caches[SECTION_COUNT], active_config, volume_cache;
 static cache_t track_cache;
+static cache_t battery_cache;
+static bool has_battery;
+static bool has_factory_reset, factory_resetting;
+static uint32_t factory_host;
+static uint64_t last_battery_poll;
 static bool has_track, has_metadata;
 static uint32_t track_sent_generation, track_sent_conn;
 static uint64_t track_attempt_at;
@@ -265,6 +279,32 @@ static bool connected(void) {
   return !strcmp(str(caches[0].data, "bt_state"), "connected");
 }
 
+static bool valid_battery_state(const char *state) {
+  return !strcmp(state, "normal") || !strcmp(state, "warning") ||
+         !strcmp(state, "critical") || !strcmp(state, "external") ||
+         !strcmp(state, "full_charge");
+}
+
+static void update_battery(const cJSON *data) {
+  if (!has_battery || !online || !connected() ||
+      num(data, "conn_id") != conn_id ||
+      !cJSON_IsBool(field(data, "supported")))
+    return;
+  const cJSON *state = field(data, "state");
+  if (!cJSON_IsNull(state) &&
+      (!cJSON_IsString(state) || !valid_battery_state(state->valuestring)))
+    return;
+  cache_set(&battery_cache, data);
+}
+
+static const char *current_battery_state(void) {
+  return has_battery && online && ready && connected() &&
+                 num(battery_cache.data, "conn_id") == conn_id &&
+                 cJSON_IsTrue(field(battery_cache.data, "supported"))
+             ? str(battery_cache.data, "state")
+             : "";
+}
+
 static void update_peer_name(void) {
   bool active = online && ready && connected();
   const char *peer = active ? str(caches[0].data, "peer") : "";
@@ -282,6 +322,9 @@ static void update_peer_name(void) {
   /* The naming module copies these cached fields with a nonblocking lock.
    * Its own task performs NVS/mDNS writes outside this UART coordinator. */
   name_follow_peer_update(active, peer, name);
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+  airplay_identity_bt_update(active, current_battery_state());
+#endif
 }
 static bool output_healthy(uint64_t at) {
   if (!__atomic_load_n(&output_enabled, __ATOMIC_ACQUIRE))
@@ -318,24 +361,31 @@ static cJSON *settings_json(void) {
   cJSON *j = cJSON_CreateObject();
   cJSON_AddBoolToObject(j, "auto_connect", auto_connect);
   cJSON_AddBoolToObject(j, "volume_sync", volume_sync);
+  cJSON_AddBoolToObject(j, "keep_awake",
+                        __atomic_load_n(&keep_awake, __ATOMIC_ACQUIRE));
   cJSON_AddStringToObject(j, "last_peer", last_peer);
   cJSON_AddStringToObject(j, "codec", codec);
   cJSON_AddNumberToObject(j, "aac_bitrate", aac_bitrate);
   return j;
 }
-static esp_err_t persist_settings(void) {
+static esp_err_t persist_settings_with_awake(bool awake) {
   nvs_handle_t n;
   esp_err_t e = nvs_open("bt_output", NVS_READWRITE, &n);
   if (e != ESP_OK)
     return e;
   if ((e = nvs_set_u8(n, "auto", auto_connect)) == ESP_OK &&
       (e = nvs_set_u8(n, "sync", volume_sync)) == ESP_OK &&
+      (e = nvs_set_u8(n, "awake", awake)) == ESP_OK &&
       (e = nvs_set_str(n, "peer", last_peer)) == ESP_OK &&
       (e = nvs_set_str(n, "codec", codec)) == ESP_OK &&
       (e = nvs_set_u32(n, "aac_bps", aac_bitrate)) == ESP_OK)
     e = nvs_commit(n);
   nvs_close(n);
   return e;
+}
+static esp_err_t persist_settings(void) {
+  return persist_settings_with_awake(
+      __atomic_load_n(&keep_awake, __ATOMIC_ACQUIRE));
 }
 static void load_settings(void) {
   nvs_handle_t n;
@@ -347,6 +397,8 @@ static void load_settings(void) {
     auto_connect = b != 0;
   if (nvs_get_u8(n, "sync", &b) == ESP_OK)
     volume_sync = b != 0;
+  if (nvs_get_u8(n, "awake", &b) == ESP_OK)
+    __atomic_store_n(&keep_awake, b != 0, __ATOMIC_RELEASE);
   nvs_get_str(n, "peer", last_peer, &size);
   size = sizeof(codec);
   nvs_get_str(n, "codec", codec, &size);
@@ -411,6 +463,8 @@ static void update_summary(const cJSON *data) {
   ready = cJSON_IsTrue(field(data, "ready"));
   conn_id = num(data, "conn_id");
   if (connected() && (!was_connected || conn_id != old_conn)) {
+    cache_set(&battery_cache, NULL);
+    last_battery_poll = 0;
     track_sent_conn = 0;
     track_attempt_at = 0;
     cache_set(&track_cache, NULL);
@@ -431,6 +485,8 @@ static void update_summary(const cJSON *data) {
     caches[1].wanted = true;
     lists[1].cache.wanted = true;
   } else if (!connected() && was_connected) {
+    cache_set(&battery_cache, NULL);
+    last_battery_poll = 0;
     track_sent_conn = 0;
     cache_set(&track_cache, NULL);
     sync_fault = false;
@@ -441,6 +497,10 @@ static void update_summary(const cJSON *data) {
   }
 }
 static void reset_link(const char *new_boot) {
+  if (reconnect_host)
+    host_error(reconnect_host, "SLAVE_RESTARTED",
+               "Reconnect interrupted by transmitter restart");
+  reconnect_host = reconnect_phase = 0;
   if (boot[0] && strcmp(boot, new_boot)) {
     intent_t intent;
     while (xQueueReceive(commands, &intent, 0) == pdTRUE) {
@@ -498,6 +558,9 @@ static void reset_link(const char *new_boot) {
   cache_set(&volume_cache, NULL);
   cache_set(&track_cache, NULL);
   has_track = has_metadata = false;
+  cache_set(&battery_cache, NULL);
+  has_battery = false;
+  last_battery_poll = 0;
   track_sent_conn = 0;
   track_attempt_at = 0;
   strlcpy(boot, new_boot, sizeof(boot));
@@ -617,6 +680,17 @@ static void commit_local_settings(const cJSON *settings) {
   if (cJSON_IsNumber(v = field(settings, "aac_bitrate")))
     aac_bitrate = (uint32_t)v->valuedouble;
 }
+static esp_err_t save_local_settings(const cJSON *settings) {
+  bool previous = __atomic_load_n(&keep_awake, __ATOMIC_ACQUIRE);
+  const cJSON *value = field(settings, "keep_awake");
+  bool awake = cJSON_IsBool(value) ? cJSON_IsTrue(value) : previous;
+  commit_local_settings(settings);
+  esp_err_t err = persist_settings_with_awake(awake);
+  if (err == ESP_OK &&
+      __atomic_exchange_n(&keep_awake, awake, __ATOMIC_ACQ_REL) != awake)
+    __atomic_add_fetch(&play_epoch, 1, __ATOMIC_RELEASE);
+  return err;
+}
 static void volume_failed(const char *reason) {
   sync_fault = true;
   volume_busy = false;
@@ -636,11 +710,21 @@ static void input_failed(void) {
 }
 static void finish_request(request_t *r, bool ok, const cJSON *result,
                            const cJSON *error) {
+  if (r->purpose == RECONNECT && !reconnect_host) {
+    release_request(r);
+    return;
+  }
   if ((!strncmp(r->cmd, "stream.", 7) || r->purpose == VOLUME ||
-       r->purpose == GAIN || r->purpose == TRACK) &&
+       r->purpose == GAIN || r->purpose == TRACK || r->purpose == BATTERY) &&
       r->conn != conn_id) {
     host_error(r->host, "CONNECTION_CHANGED",
                "Result belongs to an earlier Bluetooth connection");
+    if (r->purpose == RECONNECT) {
+      host_error(reconnect_host, "CONNECTION_CHANGED",
+                 "Reconnect connection changed");
+      reconnect_host = reconnect_phase = 0;
+      strlcpy(inhibit, "RECONNECT_FAILED", sizeof(inhibit));
+    }
     release_request(r);
     return;
   }
@@ -708,6 +792,8 @@ static void finish_request(request_t *r, bool ok, const cJSON *result,
   if (!strcmp(r->cmd, "bt.volume.get") && ok &&
       num(result, "conn_id") == conn_id)
     cache_set(&volume_cache, result);
+  if (r->purpose == BATTERY && ok)
+    update_battery(result);
   if (!strcmp(r->cmd, "bt.connect") && !ok) {
     static const uint32_t delays[] = {1000, 2000, 5000, 10000, 30000};
     unsigned n = connect_attempt < 5 ? connect_attempt++ : 4;
@@ -728,6 +814,26 @@ static void finish_request(request_t *r, bool ok, const cJSON *result,
       last_peer[0] = 0;
       persist_settings();
     }
+  }
+  if (r->purpose == RECONNECT) {
+    if (!ok) {
+      host_error(reconnect_host, code[0] ? code : "UART_UNCERTAIN",
+                 "Reconnect failed; inspect Bluetooth state");
+      reconnect_host = reconnect_phase = 0;
+      strlcpy(inhibit, "RECONNECT_FAILED", sizeof(inhibit));
+    } else if (r->index == 3) {
+      update_summary(result);
+      reconnect_phase =
+          !strcmp(str(caches[0].data, "bt_state"), "disconnected") ? 4 : 3;
+      reconnect_poll_at = now_ms() + 200;
+    } else if (r->index == 4) {
+      host_state(reconnect_host, "done", result, NULL);
+      reconnect_host = reconnect_phase = 0;
+    } else {
+      reconnect_phase = r->index + 1;
+    }
+    release_request(r);
+    return;
   }
   if (r->purpose == CONFIG_FLOW) {
     if (!ok)
@@ -780,8 +886,7 @@ static void finish_request(request_t *r, bool ok, const cJSON *result,
         else {
           esp_err_t e = ESP_OK;
           if (!flow.identity) {
-            commit_local_settings(flow.settings);
-            e = persist_settings();
+            e = save_local_settings(flow.settings);
           } else {
             ESP_LOGI(TAG, "Transmitter name applied and saved: %s",
                      expected_name->valuestring);
@@ -828,7 +933,8 @@ static void hello_response(request_t *r, const cJSON *data, const char *token) {
   ready = cJSON_IsTrue(field(data, "ready"));
   strlcpy(protocol, str(data, "protocol"), sizeof(protocol));
   next_id = num(data, "next_id");
-  has_volume = has_track = has_metadata = false;
+  has_volume = has_track = has_metadata = has_battery = false;
+  has_factory_reset = false;
   const cJSON *f;
   cJSON_ArrayForEach(f, field(data, "features")) if (cJSON_IsString(f)) {
     if (!strcmp(f->valuestring, "avrcp_absolute_volume"))
@@ -837,9 +943,15 @@ static void hello_response(request_t *r, const cJSON *data, const char *token) {
       has_track = true;
     if (!strcmp(f->valuestring, "avrcp_metadata"))
       has_metadata = true;
+    if (!strcmp(f->valuestring, "avrcp_battery"))
+      has_battery = true;
+    if (!strcmp(f->valuestring, "factory_reset"))
+      has_factory_reset = true;
   }
   track_sent_conn = 0;
   track_attempt_at = 0;
+  cache_set(&battery_cache, NULL);
+  last_battery_poll = 0;
   boot_sync = true;
   last_status = 0;
   caches[0].wanted = true;
@@ -981,6 +1093,8 @@ static void process_message(const cJSON *root) {
         night_mode_user_volume_changed();
       cache_set(&volume_cache, data);
     }
+  } else if (!strcmp(event, "bt.battery.changed")) {
+    update_battery(data);
   } else if (!strcmp(event, "bt.scan.finished")) {
     lists[0].cache.wanted = true;
     caches[0].wanted = true;
@@ -1061,6 +1175,79 @@ static void rx_worker(void *unused) {
 static void process_intent(intent_t *intent) {
   const char *action = intent->action;
   cJSON *args = intent->args;
+  if (!strcmp(action, "system.factory_reset")) {
+    if (!online || !ready || !has_factory_reset) {
+      host_error(intent->host, "NOT_SUPPORTED",
+                 "Factory reset requires an online compatible transmitter");
+    } else if (factory_resetting) {
+      host_error(intent->host, "BUSY", "Factory reset is active");
+    } else {
+      factory_resetting = true;
+      factory_host = intent->host;
+      if (flow.active)
+        flow_fail(NULL);
+      if (reconnect_host)
+        host_error(reconnect_host, "CANCELLED", "Factory reset requested");
+      reconnect_host = reconnect_phase = 0;
+      manual_disconnect = true;
+      manual_stream = 0;
+      target_peer[0] = 0;
+      begin_handover();
+      host_state(intent->host, "accepted", NULL, NULL);
+    }
+    cJSON_Delete(args);
+    return;
+  }
+  if (factory_resetting) {
+    host_error(intent->host, "BUSY", "Factory reset is active");
+    cJSON_Delete(args);
+    return;
+  }
+  bool reconnect = !strcmp(action, "reconnect_last");
+  bool toggle_awake = !strcmp(action, "keep_awake.toggle");
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+  if ((reconnect || toggle_awake || !strcmp(action, "bt.disconnect")) &&
+      cube_calibration_active()) {
+    host_error(intent->host, "BUSY", "Audio calibration is active");
+    cJSON_Delete(args);
+    return;
+  }
+#endif
+  if (reconnect_host) {
+    if (!strcmp(action, "bt.disconnect")) {
+      host_error(reconnect_host, "CANCELLED",
+                 "Reconnect cancelled by manual disconnect");
+      reconnect_host = reconnect_phase = 0;
+    } else {
+      host_error(intent->host, "BUSY", "Reconnect is in progress");
+      cJSON_Delete(args);
+      return;
+    }
+  }
+  if (toggle_awake) {
+    if (flow.active || pairing_active) {
+      host_error(intent->host, "BUSY",
+                 "Bluetooth configuration or pairing is active");
+    } else {
+      cJSON *settings = cJSON_CreateObject();
+      if (!settings)
+        host_error(intent->host, "NO_MEMORY", "Unable to toggle keep awake");
+      else {
+        cJSON_AddBoolToObject(settings, "keep_awake",
+                              !__atomic_load_n(&keep_awake, __ATOMIC_ACQUIRE));
+        esp_err_t err = save_local_settings(settings);
+        cJSON_Delete(settings);
+        if (err == ESP_OK) {
+          settings = settings_json();
+          host_state(intent->host, "done", settings, NULL);
+          cJSON_Delete(settings);
+        } else
+          host_error(intent->host, "NVS_ERROR", esp_err_to_name(err));
+      }
+    }
+    cJSON_Delete(args);
+    return;
+  }
   if (!strcmp(action, "retry")) {
     inhibit[0] = 0;
     input_fault = false;
@@ -1087,8 +1274,7 @@ static void process_intent(intent_t *intent) {
         (c && strcmp(c->valuestring, str(current, "preference"))) ||
         (b && (uint32_t)b->valuedouble != num(current, "aac_target_bps"));
     if (!remote) {
-      commit_local_settings(args);
-      esp_err_t e = persist_settings();
+      esp_err_t e = save_local_settings(args);
       if (e == ESP_OK) {
         cJSON *j = settings_json();
         host_state(intent->host, "done", j, NULL);
@@ -1118,6 +1304,29 @@ static void process_intent(intent_t *intent) {
   }
   if (flow.active && strcmp(action, "bt.pair.reply")) {
     host_error(intent->host, "BUSY", "Configuration in progress");
+    cJSON_Delete(args);
+    return;
+  }
+  if (reconnect) {
+    if (pairing_active || any_pending() || request_exists("bt.connect") ||
+        request_exists("bt.disconnect") || request_exists("stream.start") ||
+        request_exists("stream.stop")) {
+      host_error(intent->host, "BUSY", "Bluetooth operation is active");
+    } else if (!last_peer[0]) {
+      host_error(intent->host, "NO_LAST_PEER", "No previous speaker is saved");
+    } else {
+      strlcpy(reconnect_peer, last_peer, sizeof(reconnect_peer));
+      target_peer[0] = 0;
+      manual_disconnect = false;
+      manual_stream = -1;
+      inhibit[0] = 0;
+      reconnect_host = intent->host;
+      reconnect_phase = 1;
+      reconnect_poll_at = 0;
+      reconnect_deadline = now_ms() + 60000;
+      begin_handover();
+      host_state(intent->host, "accepted", NULL, NULL);
+    }
     cJSON_Delete(args);
     return;
   }
@@ -1421,6 +1630,33 @@ static bool send_track(uint64_t at) {
   return send_request(r);
 }
 
+static bool reconnect_step(void) {
+  if (!reconnect_host)
+    return false;
+  if (any_pending() || now_ms() < reconnect_poll_at)
+    return true;
+  if (reconnect_phase == 1 && (!connected() || !stream_active()))
+    reconnect_phase = 2;
+  if (reconnect_phase == 2 &&
+      !strcmp(str(caches[0].data, "bt_state"), "disconnected"))
+    reconnect_phase = 4;
+  const char *command = reconnect_phase == 1   ? "stream.stop"
+                        : reconnect_phase == 2 ? "bt.disconnect"
+                        : reconnect_phase == 3 ? "status.get"
+                                               : "bt.connect";
+  cJSON *args = reconnect_phase == 3   ? one_string("section", "summary")
+                : reconnect_phase == 4 ? one_string("address", reconnect_peer)
+                                       : NULL;
+  if (!send_request(
+          make_request(command, args, RECONNECT, reconnect_phase, 0))) {
+    host_error(reconnect_host, "NO_MEMORY",
+               "Unable to queue reconnect command");
+    reconnect_host = reconnect_phase = 0;
+    strlcpy(inhibit, "RECONNECT_FAILED", sizeof(inhibit));
+  }
+  return true;
+}
+
 static void coordinator(void *unused) {
   (void)unused;
   uart_write_bytes(CONTROL_UART, "\0", 1);
@@ -1433,6 +1669,12 @@ static void coordinator(void *unused) {
       cJSON_Delete(message);
     }
     uint64_t at = now_ms();
+    if (reconnect_host && at >= reconnect_deadline) {
+      host_error(reconnect_host, "TIMEOUT",
+                 "Reconnect timed out; inspect Bluetooth state");
+      reconnect_host = reconnect_phase = 0;
+      strlcpy(inhibit, "RECONNECT_FAILED", sizeof(inhibit));
+    }
     uint32_t current_dropped = __atomic_load_n(&rx_dropped, __ATOMIC_RELAXED);
     if (dropped != current_dropped) {
       dropped = current_dropped;
@@ -1517,15 +1759,27 @@ static void coordinator(void *unused) {
                 "op.get", one_number("op_id", pending[i]->op), RECOVER, i, 0));
             break;
           }
-        if (!dispatched && flow.active) {
+        if (!dispatched && factory_resetting && factory_host &&
+            !any_pending()) {
+          cJSON *args = cJSON_CreateObject();
+          cJSON_AddBoolToObject(args, "confirm", true);
+          dispatched = send_request(make_request("system.factory_reset", args,
+                                                 NORMAL, 0, factory_host));
+          if (dispatched)
+            factory_host = 0;
+        }
+        if (!dispatched && !factory_resetting && flow.active) {
           flow_step();
           dispatched = true;
         }
-        if (!dispatched && xQueueReceive(commands, &intent, 0) == pdTRUE) {
+        if (!dispatched && !factory_resetting &&
+            xQueueReceive(commands, &intent, 0) == pdTRUE) {
           process_intent(&intent);
           dispatched = true;
         }
-        if (!dispatched && ready) {
+        if (!dispatched && !factory_resetting && ready && reconnect_host)
+          dispatched = reconnect_step();
+        if (!dispatched && !factory_resetting && ready) {
           if (!__atomic_load_n(&output_enabled, __ATOMIC_ACQUIRE) &&
               stream_active() && !request_exists("stream.stop") &&
               !request_exists("stream.start")) {
@@ -1547,6 +1801,11 @@ static void coordinator(void *unused) {
             last_volume_poll = at;
             dispatched =
                 send_request(make_request("bt.volume.get", NULL, NORMAL, 0, 0));
+          } else if (has_battery && connected() &&
+                     (!last_battery_poll || at - last_battery_poll >= 30000)) {
+            last_battery_poll = at;
+            dispatched = send_request(
+                make_request("bt.battery.get", NULL, BATTERY, 0, 0));
           } else if (connected() && !gain_zero && !gain_busy && !gain_failed) {
             cJSON *args = one_number("gain_db_x100", 0);
             cJSON_AddBoolToObject(args, "mute", false);
@@ -1584,7 +1843,10 @@ static void coordinator(void *unused) {
                        !request_exists("stream.stop") &&
                        !request_exists("bt.disconnect")) {
               bool play = __atomic_load_n(&output_enabled, __ATOMIC_ACQUIRE) &&
-                          (manual_stream < 0 ? desired : manual_stream != 0);
+                          (manual_stream < 0
+                               ? desired || __atomic_load_n(&keep_awake,
+                                                            __ATOMIC_ACQUIRE)
+                               : manual_stream != 0);
               if (!play && stream_active()) {
                 dispatched = send_request(
                     make_request("stream.stop", NULL, NORMAL, 0, stream_host));
@@ -1756,6 +2018,15 @@ void bt_uart_set_playing(bool playing) {
   if (previous != playing)
     __atomic_add_fetch(&play_epoch, 1, __ATOMIC_RELEASE);
 }
+bool bt_uart_fill_idle_silence(int16_t *stereo, size_t frames,
+                               bool calibration_pcm) {
+  if (calibration_pcm || !stereo ||
+      !__atomic_load_n(&keep_awake, __ATOMIC_ACQUIRE) ||
+      __atomic_load_n(&desired_playing, __ATOMIC_ACQUIRE))
+    return false;
+  memset(stereo, 0, frames * 2 * sizeof(*stereo));
+  return true;
+}
 static void copy_track_text(char *out, const char *source, size_t size) {
   size_t length = strlen(source), count = length < size - 1 ? length : size - 1;
   while (count && count < length &&
@@ -1853,7 +2124,7 @@ static bool valid_settings(const cJSON *j) {
   const cJSON *v;
   cJSON_ArrayForEach(v, j) {
     if (!strcmp(v->string, "auto_connect") ||
-        !strcmp(v->string, "volume_sync")) {
+        !strcmp(v->string, "volume_sync") || !strcmp(v->string, "keep_awake")) {
       if (!cJSON_IsBool(v))
         return false;
     } else if (!strcmp(v->string, "codec")) {
@@ -1883,6 +2154,9 @@ esp_err_t bt_uart_submit(const char *action, const cJSON *args, uint32_t *id) {
                                  "stream.start",
                                  "stream.stop",
                                  "settings.set",
+                                 "reconnect_last",
+                                 "keep_awake.toggle",
+                                 "system.factory_reset",
                                  "retry",
                                  NULL};
   bool found = false;
@@ -1891,6 +2165,12 @@ esp_err_t bt_uart_submit(const char *action, const cJSON *args, uint32_t *id) {
       found = true;
   if (!found)
     return ESP_ERR_NOT_SUPPORTED;
+  if (!strcmp(action, "system.factory_reset") && args && args->child)
+    return ESP_ERR_INVALID_ARG;
+  if ((!strcmp(action, "reconnect_last") ||
+       !strcmp(action, "keep_awake.toggle")) &&
+      args && args->child)
+    return ESP_ERR_INVALID_ARG;
   if (!strcmp(action, "settings.set") && !valid_settings(args))
     return ESP_ERR_INVALID_ARG;
   if ((!strcmp(action, "bt.connect") || !strcmp(action, "bt.bond.remove")) &&
@@ -1926,7 +2206,12 @@ esp_err_t bt_uart_submit(const char *action, const cJSON *args, uint32_t *id) {
     xSemaphoreGive(cache_lock);
     return ESP_ERR_NO_MEM;
   }
-  QueueHandle_t queue = !strcmp(action, "bt.pair.reply") ? urgent : commands;
+  QueueHandle_t queue = !strcmp(action, "bt.pair.reply") ||
+                                !strcmp(action, "reconnect_last") ||
+                                !strcmp(action, "keep_awake.toggle") ||
+                                !strcmp(action, "system.factory_reset")
+                            ? urgent
+                            : commands;
   if (xQueueSend(queue, &intent, 0) != pdTRUE) {
     cJSON_Delete(intent.args);
     xSemaphoreGive(cache_lock);
@@ -1940,6 +2225,13 @@ esp_err_t bt_uart_submit(const char *action, const cJSON *args, uint32_t *id) {
   *id = intent.host;
   xSemaphoreGive(cache_lock);
   return ESP_OK;
+}
+void bt_uart_recovery_cancel(void) {
+  if (!initialized || xSemaphoreTake(cache_lock, pdMS_TO_TICKS(100)) != pdTRUE)
+    return;
+  factory_resetting = false;
+  factory_host = 0;
+  xSemaphoreGive(cache_lock);
 }
 static cJSON *cache_envelope(cache_t *cache) {
   cJSON *j = cJSON_CreateObject();
@@ -1970,6 +2262,7 @@ cJSON *bt_uart_get_cache(const char *kind, const char *key) {
     cJSON_AddBoolToObject(j, "enabled", true);
     cJSON_AddBoolToObject(j, "online", online);
     cJSON_AddBoolToObject(j, "ready", ready && !boot_sync);
+    cJSON_AddBoolToObject(j, "factory_reset_supported", has_factory_reset);
     cJSON_AddStringToObject(j, "boot", boot);
     cJSON_AddStringToObject(j, "protocol", protocol);
     cJSON_AddStringToObject(
@@ -1981,11 +2274,31 @@ cJSON *bt_uart_get_cache(const char *kind, const char *key) {
         manual_stream < 0 ? __atomic_load_n(&desired_playing, __ATOMIC_ACQUIRE)
                           : manual_stream != 0);
     cJSON_AddBoolToObject(j, "manual_disconnect", manual_disconnect);
+    cJSON_AddBoolToObject(
+        j, "keep_awake_active",
+        __atomic_load_n(&keep_awake, __ATOMIC_ACQUIRE) && online && ready &&
+            connected() && stream_active() &&
+            __atomic_load_n(&output_enabled, __ATOMIC_ACQUIRE) &&
+            !__atomic_load_n(&desired_playing, __ATOMIC_ACQUIRE));
+    bool battery_current = online && ready && connected() &&
+                           num(battery_cache.data, "conn_id") == conn_id;
+    cJSON *battery = battery_current && battery_cache.data
+                         ? cJSON_Duplicate(battery_cache.data, true)
+                         : cJSON_CreateObject();
+    if (!field(battery, "supported"))
+      cJSON_AddBoolToObject(battery, "supported", has_battery);
+    if (!field(battery, "conn_id"))
+      cJSON_AddNumberToObject(battery, "conn_id", conn_id);
+    if (!field(battery, "state"))
+      cJSON_AddNullToObject(battery, "state");
+    if (!field(battery, "updated_ms"))
+      cJSON_AddNullToObject(battery, "updated_ms");
+    cJSON_AddItemToObject(j, "battery", battery);
     cJSON_AddStringToObject(j, "inhibit_reason", inhibit);
     cJSON_AddStringToObject(j, "last_error", last_error);
     cJSON_AddBoolToObject(j, "format_ok", format_ok);
     cJSON_AddBoolToObject(j, "output_healthy", output_healthy(at));
-    cJSON_AddBoolToObject(j, "configuring", flow.active);
+    cJSON_AddBoolToObject(j, "configuring", flow.active || reconnect_host != 0);
     cJSON_AddNumberToObject(j, "input_retries", input_retries);
     cJSON_AddStringToObject(j, "volume_reason", volume_reason);
     bt_output_mode_t mode = bt_output_policy_get_mode();
@@ -2107,6 +2420,13 @@ bool bt_uart_output_quiet(void) {
 void bt_uart_set_playing(bool playing) {
   (void)playing;
 }
+bool bt_uart_fill_idle_silence(int16_t *stereo, size_t frames,
+                               bool calibration_pcm) {
+  (void)stereo;
+  (void)frames;
+  (void)calibration_pcm;
+  return false;
+}
 void bt_uart_track_update(const char *title, bool valid, uint32_t position,
                           uint32_t duration) {
   (void)title;
@@ -2138,6 +2458,8 @@ esp_err_t bt_uart_submit(const char *action, const cJSON *args, uint32_t *id) {
   (void)args;
   (void)id;
   return ESP_ERR_NOT_SUPPORTED;
+}
+void bt_uart_recovery_cancel(void) {
 }
 cJSON *bt_uart_get_cache(const char *kind, const char *key) {
   (void)kind;

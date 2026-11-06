@@ -1,7 +1,7 @@
 #include "name_follow.h"
 
 #include "sdkconfig.h"
-#include "mdns_airplay.h"
+#include "airplay_identity.h"
 #include "nvs.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -97,8 +97,10 @@ static esp_err_t load_locked(void) {
     if (err != ESP_OK)
       return err;
   }
-  if (strcmp(state.name, name))
+  if (strcmp(state.name, name)) {
     state.advertised = false;
+    airplay_identity_name_changed();
+  }
   strcpy(state.name, name);
   state.enabled = enabled != 0;
   loaded = true;
@@ -140,6 +142,7 @@ static esp_err_t save_name_locked(const char *name) {
   if (err == ESP_OK)
     err = nvs_commit(nvs);
   nvs_close(nvs);
+  airplay_identity_name_changed();
   if (err == ESP_OK) {
     strcpy(state.name, name);
     state.sync_error = false;
@@ -162,11 +165,7 @@ static void process_pending(void) {
       if (err != ESP_OK)
         retry_at = now + 5000;
     }
-    if (loaded && !state.advertised) {
-      state.advertised = mdns_airplay_update_name(state.name) == ESP_OK;
-      if (!state.advertised)
-        retry_at = now + 5000;
-    }
+    state.advertised = airplay_identity_is_advertised();
   }
   xSemaphoreGive(name_lock);
 }
@@ -203,6 +202,7 @@ esp_err_t name_follow_get_status(name_follow_status_t *status) {
   esp_err_t err = load_locked();
   if (err == ESP_OK) {
     *status = state;
+    status->advertised = airplay_identity_is_advertised();
     status->synced = state.enabled && state.connected &&
                      state.speaker_name[0] &&
                      !strcmp(state.name, state.speaker_name);

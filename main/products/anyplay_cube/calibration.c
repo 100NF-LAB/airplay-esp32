@@ -25,6 +25,12 @@
 static const char *TAG = "cube_calibration";
 static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 static bool active, cancelled, client_connected, output_ready, emitting;
+bool cube_calibration_active(void) {
+  portENTER_CRITICAL(&lock);
+  bool busy = active;
+  portEXIT_CRITICAL(&lock);
+  return busy;
+}
 static bool capture_overflow;
 static int64_t capture_first_end, tone_times[3], next_tone;
 static unsigned tone_index, tone_frame;
@@ -148,6 +154,7 @@ static bool bt_link(uint32_t *conn, bool require_stream) {
   cJSON *j = bt_uart_get_cache("status", NULL);
   const cJSON *summary = field(j, "summary");
   bool valid = cJSON_IsTrue(field(j, "online")) &&
+               !cJSON_IsTrue(field(j, "configuring")) &&
                cJSON_IsTrue(field(j, "ready")) &&
                text_is(summary, "bt_state", "connected");
   const cJSON *id = field(summary, "conn_id");

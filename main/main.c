@@ -3,11 +3,13 @@
 #include "buttons.h"
 #include "product_runtime.h"
 #ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+#include "button.h"
 #include "indicators.h"
 #endif
 #if defined(CONFIG_PRODUCT_ANYPLAY_CUBE) || defined(CONFIG_PRODUCT_DSPBOX_PRO)
 #include "device_time.h"
 #include "night_mode.h"
+#include "airplay_identity.h"
 #endif
 #ifdef CONFIG_ANYPLAY_CUBE_USB_HOST
 #include "output_route.h"
@@ -253,6 +255,17 @@ void app_main(void) {
   }
   ESP_ERROR_CHECK(ret);
   ESP_ERROR_CHECK(settings_init());
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+  esp_err_t button_err = cube_button_config_init();
+  if (button_err != ESP_OK)
+    ESP_LOGW(TAG, "Button settings load failed: %s", esp_err_to_name(button_err));
+#endif
+#if defined(CONFIG_PRODUCT_ANYPLAY_CUBE) || defined(CONFIG_PRODUCT_DSPBOX_PRO)
+  esp_err_t identity_err = airplay_identity_init();
+  if (identity_err != ESP_OK)
+    ESP_LOGE(TAG, "AirPlay identity service failed: %s",
+             esp_err_to_name(identity_err));
+#endif
 #ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
   led_init();
 #endif
