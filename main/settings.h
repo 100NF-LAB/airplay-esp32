@@ -134,8 +134,8 @@ esp_err_t settings_get_led_brightness(uint8_t *brightness);
 esp_err_t settings_set_led_brightness(uint8_t brightness);
 
 #ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
-/* Independent Cube status-pixel limit; absent key defaults to 15% (38/255). */
-#define SETTINGS_DEFAULT_INDICATOR_BRIGHTNESS 38
+/* Independent Cube status-pixel limit; absent key defaults to 10% (26/255). */
+#define SETTINGS_DEFAULT_INDICATOR_BRIGHTNESS 26
 esp_err_t settings_get_indicator_brightness(uint8_t *brightness);
 esp_err_t settings_set_indicator_brightness(uint8_t brightness);
 #endif

@@ -52,6 +52,23 @@ uint8_t led_get_brightness(void);
  */
 esp_err_t led_set_indicator_brightness(uint8_t brightness);
 uint8_t led_get_indicator_brightness(void);
+/* Runtime switch for all five Cube pixels; does not change saved levels. */
+void led_toggle_lights(void);
+bool led_lights_enabled(void);
+/* Queue a 500 ms LOGO gesture acknowledgement for the existing 30 Hz task. */
+void led_button_feedback(void);
+typedef enum {
+  LED_RECOVERY_OFF,
+  LED_RECOVERY_WARNING,
+  LED_RECOVERY_ERASING,
+  LED_RECOVERY_FAILED
+} led_recovery_t;
+/* Physical factory-reset overlay; overrides every saved/runtime light limit.
+ * Only the existing 30 Hz sender transmits. visible confirms a successful
+ * frame.
+ */
+void led_recovery_set(led_recovery_t mode);
+bool led_recovery_visible(led_recovery_t mode);
 #endif
 
 /* Temporary cap; does not overwrite the user's persisted brightness. */

@@ -49,9 +49,9 @@ int main(void) {
   uint8_t value = 255;
   assert(settings_get_indicator_brightness(NULL) == ESP_ERR_INVALID_ARG);
   open_error = ESP_ERR_NVS_NOT_FOUND;
-  assert(settings_get_indicator_brightness(&value) == ESP_OK && value == 38);
+  assert(settings_get_indicator_brightness(&value) == ESP_OK && value == 26);
   open_error = 0;
-  assert(settings_get_indicator_brightness(&value) == ESP_OK && value == 38);
+  assert(settings_get_indicator_brightness(&value) == ESP_OK && value == 26);
   assert(settings_set_indicator_brightness(0) == ESP_OK);
   assert(settings_get_indicator_brightness(&value) == ESP_OK && value == 0);
   assert(settings_set_indicator_brightness(255) == ESP_OK);
@@ -64,7 +64,7 @@ int main(void) {
   open_error = -4;
   assert(settings_get_indicator_brightness(&value) == -4);
   assert(settings_set_indicator_brightness(38) == -4);
-  puts("Indicator settings: 15% default, zero/full persistence and NVS "
+  puts("Indicator settings: 10% default, zero/full persistence and NVS "
        "failures passed");
   return 0;
 }

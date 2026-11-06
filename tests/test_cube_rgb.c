@@ -33,6 +33,12 @@ typedef int esp_err_t, portMUX_TYPE;
 typedef void *SemaphoreHandle_t, *TaskHandle_t, *esp_timer_handle_t,
     *led_strip_handle_t;
 typedef enum { LED_OFF, LED_STEADY, LED_VU } led_mode_t;
+typedef enum {
+  LED_RECOVERY_OFF,
+  LED_RECOVERY_WARNING,
+  LED_RECOVERY_ERASING,
+  LED_RECOVERY_FAILED
+} led_recovery_t;
 typedef struct {
   int strip_gpio_num, max_leds, led_model;
   struct {
@@ -53,6 +59,9 @@ typedef struct {
 static uint8_t s_brightness = 255, s_indicator_brightness = 38,
                s_runtime_limit = 100;
 static bool s_led_power_save, locked, block_lock;
+static unsigned s_user_lights_enabled = 1;
+#define __atomic_load_n(p, o)       (*(p))
+#define __atomic_fetch_xor(p, v, o) (*(p) ^= (v))
 static uint8_t pixels[5][3], transmitted[5][3];
 static unsigned refreshes, notifications, warnings;
 static int64_t now_us;
@@ -155,6 +164,108 @@ static int led_strip_clear(led_strip_handle_t handle) {
   return ESP_OK;
 }
 #include "led_rgb_under_test.inc"
+#include "led_toggle_under_test.inc"
+
+static void test_button_feedback(cube_indicator_state_t *state) {
+  offset = 0;
+  s_brightness = 100;
+  s_runtime_limit = 100;
+  rgb_led_set_mode(LED_STEADY);
+  rgb_led_set_color(0, 0, 100);
+  cube_rgb_refresh(state);
+  uint8_t indicators[4][3];
+  memcpy(indicators, &transmitted[1], sizeof(indicators));
+  unsigned before = refreshes;
+  led_button_feedback();
+  assert(refreshes == before); /* The caller never transmits a second frame. */
+  cube_rgb_refresh(state);
+  int64_t start = now_us;
+  assert(!transmitted[0][0] && !transmitted[0][1] && !transmitted[0][2]);
+  now_us = start + 250000;
+  cube_rgb_refresh(state);
+  assert(transmitted[0][2] == 50);
+  assert(!memcmp(indicators, &transmitted[1], sizeof(indicators)));
+  rgb_led_set_color(0, 0,
+                    60); /* Live playback state is not frozen by feedback. */
+  cube_rgb_refresh(state);
+  assert(transmitted[0][2] == 30);
+  now_us = start + 500000;
+  cube_rgb_refresh(state);
+  assert(transmitted[0][2] == 60 && !s_feedback_active);
+
+  rgb_led_set_mode(LED_VU);
+  rgb_led_set_vu(.5f, .1f);
+  cube_rgb_refresh(state);
+  unsigned hue = transmitted[0][0], saturation = transmitted[0][1];
+  led_button_feedback();
+  cube_rgb_refresh(state);
+  start = now_us;
+  assert(transmitted[0][0] == hue && transmitted[0][1] == saturation &&
+         !transmitted[0][2]);
+  now_us = start + 250000;
+  cube_rgb_refresh(state);
+  assert(transmitted[0][2] == 25);
+  led_button_feedback(); /* Repeated gestures restart the fade cleanly. */
+  cube_rgb_refresh(state);
+  assert(!transmitted[0][2]);
+  now_us += 500000;
+  cube_rgb_refresh(state);
+  assert(transmitted[0][2] == 50);
+
+  rgb_led_set_mode(LED_OFF);
+  cube_rgb_refresh(state);
+  led_button_feedback();
+  cube_rgb_refresh(state);
+  start = now_us;
+  assert(transmitted[0][0] == 100 && transmitted[0][1] == 100 &&
+         transmitted[0][2] == 100);
+  now_us = start + 250000;
+  cube_rgb_refresh(state);
+  assert(transmitted[0][0] == 50 && transmitted[0][1] == 50 &&
+         transmitted[0][2] == 50);
+  now_us = start + 500000;
+  cube_rgb_refresh(state);
+  assert(!transmitted[0][0] && !transmitted[0][1] && !transmitted[0][2]);
+
+  rgb_led_set_mode(LED_STEADY);
+  rgb_led_set_color(0, 0, 100);
+  led_toggle_lights();
+  cube_rgb_refresh(state);
+  led_button_feedback();
+  cube_rgb_refresh(state);
+  start = now_us;
+  assert(transmitted[0][0] == 100 && !led_lights_enabled());
+  for (unsigned i = 1; i < 5; ++i)
+    assert(!transmitted[i][0] && !transmitted[i][1] && !transmitted[i][2]);
+  s_brightness = 20; /* A changed saved/night limit affects the live fade. */
+  now_us = start + 250000;
+  cube_rgb_refresh(state);
+  assert(transmitted[0][0] == 10);
+  now_us = start + 500000;
+  cube_rgb_refresh(state);
+  assert(!transmitted[0][0] && !transmitted[0][1] && !transmitted[0][2]);
+  led_button_feedback();
+  cube_rgb_refresh(state);
+  assert(s_feedback_active);
+  led_button_feedback();
+  led_toggle_lights(); /* Light switching cancels queued and active feedback. */
+  cube_rgb_refresh(state);
+  assert(!s_feedback_active && transmitted[0][2] == 100);
+  rgb_led_set_mode(LED_OFF);
+  cube_rgb_refresh(state);
+  s_brightness = 0;
+  led_button_feedback();
+  cube_rgb_refresh(state);
+  assert(!transmitted[0][0] && !transmitted[0][1] && !transmitted[0][2]);
+  s_brightness = 100;
+  s_led_power_save = true;
+  led_button_feedback();
+  cube_rgb_refresh(state);
+  assert(!transmitted[0][0] && !transmitted[0][1] && !transmitted[0][2]);
+  s_led_power_save = false;
+  now_us += 500000;
+  cube_rgb_refresh(state);
+}
 
 int main(void) {
   rgb_led_init();
@@ -165,7 +276,7 @@ int main(void) {
   assert(refreshes == 0); /* Producers only update memory. */
   cube_rgb_refresh(&state);
   assert(refreshes == 1 && transmitted[0][2] == 127);
-  assert(transmitted[3][0] == 38 && transmitted[4][0] == 38);
+  assert(transmitted[3][0] == 20 && transmitted[4][0] == 20);
   offset = -100;
   logo_delay_configure(&s_logo_delay, offset);
   logo_delay_push(&s_logo_delay, now_us, 1, 0);
@@ -178,7 +289,7 @@ int main(void) {
   logo_delay_push(&s_logo_delay, now_us, 0, 0);
   now_us += 100000;
   cube_rgb_refresh(&state);
-  assert(refreshes == 4 && transmitted[0][2] == 0 && transmitted[4][0] == 38);
+  assert(refreshes == 4 && transmitted[0][2] == 0 && transmitted[4][0] == 20);
   rgb_led_set_color(1, 2, 3);
   rgb_led_clear();
   assert(refreshes == 4);
@@ -197,6 +308,26 @@ int main(void) {
   for (unsigned i = 0; i < 5; ++i)
     assert(!transmitted[i][0] && !transmitted[i][1] && !transmitted[i][2]);
   s_led_power_save = false;
+  rgb_led_set_mode(LED_VU);
+  rgb_led_set_vu(.5f, .1f);
+  assert(led_lights_enabled());
+  led_toggle_lights();
+  assert(!led_lights_enabled());
+  cube_rgb_refresh(&state);
+  for (unsigned i = 0; i < 5; ++i)
+    assert(!transmitted[i][0] && !transmitted[i][1] && !transmitted[i][2]);
+  s_indicator_brightness = 100;
+  s_brightness = 90;
+  s_runtime_limit = 20;
+  rgb_led_set_vu(1, 0);
+  cube_rgb_refresh(&state);
+  for (unsigned i = 0; i < 5; ++i)
+    assert(!transmitted[i][0] && !transmitted[i][1] && !transmitted[i][2]);
+  led_toggle_lights();
+  assert(led_lights_enabled());
+  cube_rgb_refresh(&state);
+  assert(transmitted[0][2] == 90 && transmitted[4][0] == 27);
+  test_button_feedback(&state);
   offset = 0;
   unsigned before = refreshes;
   for (unsigned i = 0; i < 3; ++i)
@@ -207,7 +338,43 @@ int main(void) {
   refresh_error = -1;
   cube_rgb_refresh(&state);
   assert(warnings == 1);
-  puts("Cube RGB: single 30 Hz sender, DMA full frame, delayed VU, status "
+  refresh_error = 0;
+  /* Recovery overrides every limit and the runtime light switch, including
+   * LOGO, but is sent only by the original whole-strip 30 Hz renderer. */
+  s_indicator_brightness = s_brightness = s_runtime_limit = 0;
+  s_led_power_save = true;
+  if (led_lights_enabled())
+    led_toggle_lights();
+  led_recovery_set(LED_RECOVERY_WARNING);
+  int64_t warning_start = now_us;
+  assert(!led_recovery_visible(LED_RECOVERY_WARNING));
+  const unsigned times[] = {0, 499999, 500000, 999999, 1000000};
+  for (unsigned t = 0; t < 5; ++t) {
+    now_us = warning_start + times[t];
+    led_recovery_set(
+        LED_RECOVERY_WARNING); /* Repeated samples do not rephase. */
+    cube_rgb_refresh(&state);
+    for (unsigned i = 0; i < 5; ++i) {
+      assert(transmitted[i][0] == (t < 2 || t == 4 ? 255 : 0));
+      assert(!transmitted[i][1] && !transmitted[i][2]);
+    }
+  }
+  led_recovery_set(LED_RECOVERY_ERASING);
+  block_lock = true;
+  cube_rgb_refresh(&state);
+  assert(!led_recovery_visible(LED_RECOVERY_ERASING));
+  block_lock = false;
+  cube_rgb_refresh(&state);
+  assert(led_recovery_visible(LED_RECOVERY_ERASING));
+  for (unsigned i = 0; i < 5; ++i)
+    assert(transmitted[i][0] == 255 && transmitted[i][1] == 255 &&
+           !transmitted[i][2]);
+  led_recovery_set(LED_RECOVERY_OFF);
+  cube_rgb_refresh(&state);
+  for (unsigned i = 0; i < 5; ++i)
+    assert(!transmitted[i][0] && !transmitted[i][1] && !transmitted[i][2]);
+  puts("Cube RGB: button fades, single 30 Hz sender, DMA full frame, delayed "
+       "VU, status "
        "isolation and missed tick coalescing passed");
   return 0;
 }

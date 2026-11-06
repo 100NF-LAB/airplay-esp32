@@ -42,6 +42,8 @@ def main():
         rgb_end = text.index('// RTSP Event Handler', rgb_start)
         rgb = text[rgb_start:rgb_end].replace('#include "led_strip.h"', '/* Peripheral API supplied by test stubs. */')
         (directory / 'led_rgb_under_test.inc').write_text(rgb, encoding='utf-8')
+        (directory / 'led_toggle_under_test.inc').write_text(
+            extract_functions(text, ('led_toggle_lights', 'led_lights_enabled', 'led_button_feedback')), encoding='utf-8')
         binary = directory / 'led-rgb.exe'
         subprocess.run([*compiler_command(args.cc), '-I' + str(directory),
                         str(ROOT / 'tests/test_cube_rgb.c'), '-o', str(binary)], check=True)

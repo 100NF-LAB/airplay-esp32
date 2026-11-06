@@ -44,6 +44,7 @@ static bool s_initialized;
 static bool s_led_power_save = false;
 #ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
 static uint8_t s_indicator_brightness = SETTINGS_DEFAULT_INDICATOR_BRIGHTNESS;
+static unsigned s_user_lights_enabled = 1;
 #endif
 
 // ============================================================================
@@ -347,6 +348,32 @@ static TaskHandle_t s_rgb_task;
 static esp_timer_handle_t s_rgb_timer;
 static portMUX_TYPE s_logo_mux = portMUX_INITIALIZER_UNLOCKED;
 static logo_delay_t s_logo_delay;
+static cube_rgb_t s_cube_logo;
+static bool s_cube_logo_hsv;
+/* Requests share the audio-envelope mux; animation belongs to the RGB task. */
+static bool s_feedback_pending, s_feedback_cancel;
+static bool s_feedback_active, s_feedback_from_lit, s_visible_logo_lit;
+static int64_t s_feedback_started;
+static led_recovery_t s_recovery_mode, s_recovery_visible;
+static int64_t s_recovery_started;
+
+void led_recovery_set(led_recovery_t mode) {
+  portENTER_CRITICAL(&s_logo_mux);
+  if (s_recovery_mode != mode) {
+    s_recovery_mode = mode;
+    s_recovery_started = esp_timer_get_time();
+    s_recovery_visible = LED_RECOVERY_OFF;
+    s_feedback_cancel = true;
+  }
+  portEXIT_CRITICAL(&s_logo_mux);
+}
+
+bool led_recovery_visible(led_recovery_t mode) {
+  portENTER_CRITICAL(&s_logo_mux);
+  bool visible = s_recovery_visible == mode;
+  portEXIT_CRITICAL(&s_logo_mux);
+  return visible;
+}
 static void rgb_led_set_vu(float norm, float bass_ratio);
 _Static_assert(SETTINGS_AUDIO_SYNC_OFFSET_MAX_MS <= LOGO_DELAY_MAX_MS,
                "LOGO queue must cover the audio sync range");
@@ -370,12 +397,73 @@ static void cube_rgb_refresh(const cube_indicator_state_t *state) {
   cube_indicator_colors(state, esp_timer_get_time() / 1000,
                         cube_indicator_brightness(), colors);
   if (xSemaphoreTake(s_rgb_lock, 0) == pdTRUE) {
+    bool enabled = __atomic_load_n(&s_user_lights_enabled, __ATOMIC_ACQUIRE);
+    int64_t now = esp_timer_get_time();
+    portENTER_CRITICAL(&s_logo_mux);
+    bool pending = s_feedback_pending, cancel = s_feedback_cancel;
+    led_recovery_t recovery = s_recovery_mode;
+    int64_t recovery_started = s_recovery_started;
+    s_feedback_pending = s_feedback_cancel = false;
+    portEXIT_CRITICAL(&s_logo_mux);
+    if (cancel)
+      s_feedback_active = false;
+    if (pending) {
+      s_feedback_active = true;
+      s_feedback_from_lit = enabled && s_visible_logo_lit;
+      s_feedback_started = now;
+    }
+    cube_rgb_t logo = enabled ? s_cube_logo : (cube_rgb_t){0};
+    bool hsv = enabled && s_cube_logo_hsv;
+    int64_t elapsed = now - s_feedback_started;
+    if (s_feedback_active && elapsed >= 500000)
+      s_feedback_active = false;
+    if (s_feedback_active) {
+      if (s_feedback_from_lit) {
+        /* Keep the live music colour/envelope underneath the fade-in. */
+        if (!hsv) {
+          logo.r = (uint32_t)logo.r * elapsed / 500000;
+          logo.g = (uint32_t)logo.g * elapsed / 500000;
+        }
+        logo.b = (uint32_t)logo.b * elapsed / 500000;
+      } else {
+        /* An unlit LOGO has no visible colour: acknowledge in white, even
+         * while the runtime all-lights switch is off. Saved limits still apply.
+         */
+        uint8_t peak = s_led_power_save ? 0 : s_brightness;
+        uint8_t value = (uint32_t)peak * (500000 - elapsed) / 500000;
+        logo = (cube_rgb_t){value, value, value};
+        hsv = false;
+      }
+    }
+    if (hsv)
+      led_strip_set_pixel_hsv(s_rgb_strip, 0, logo.r, logo.g, logo.b);
+    else
+      led_strip_set_pixel(s_rgb_strip, 0, logo.r, logo.g, logo.b);
     for (unsigned i = 0; i < 4; ++i)
-      led_strip_set_pixel(s_rgb_strip, i + 1, colors[i].r, colors[i].g,
-                          colors[i].b);
+      led_strip_set_pixel(s_rgb_strip, i + 1, enabled ? colors[i].r : 0,
+                          enabled ? colors[i].g : 0, enabled ? colors[i].b : 0);
+    if (recovery != LED_RECOVERY_OFF) {
+      /* Deliberate raw PWM: physical recovery remains visible even at 0%,
+       * during power-save/night mode or with all lights disabled. */
+      bool on = recovery != LED_RECOVERY_WARNING ||
+                ((now - recovery_started) % 1000000) < 500000;
+      for (unsigned i = 0; i < 5; ++i)
+        led_strip_set_pixel(s_rgb_strip, i, on ? 255 : 0,
+                            recovery == LED_RECOVERY_ERASING ? 255 : 0, 0);
+      hsv = false;
+      logo = (cube_rgb_t){on ? 255 : 0,
+                          recovery == LED_RECOVERY_ERASING ? 255 : 0, 0};
+    }
     esp_err_t err = led_strip_refresh(s_rgb_strip);
     if (err != ESP_OK)
       ESP_LOGW(TAG, "Cube RGB refresh failed: %s", esp_err_to_name(err));
+    else {
+      s_visible_logo_lit = hsv ? logo.b != 0 : (logo.r || logo.g || logo.b);
+      portENTER_CRITICAL(&s_logo_mux);
+      if (s_recovery_mode == recovery)
+        s_recovery_visible = recovery;
+      portEXIT_CRITICAL(&s_logo_mux);
+    }
     xSemaphoreGive(s_rgb_lock);
   }
 }
@@ -469,6 +557,10 @@ static void rgb_led_set_color(uint8_t r, uint8_t g, uint8_t b) {
   if (!s_rgb_strip || !rgb_lock()) {
     return;
   }
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+  s_cube_logo = (cube_rgb_t){r, g, b};
+  s_cube_logo_hsv = false;
+#endif
   led_strip_set_pixel(s_rgb_strip, 0, r, g, b);
 #ifndef CONFIG_PRODUCT_ANYPLAY_CUBE
   led_strip_refresh(s_rgb_strip);
@@ -480,6 +572,10 @@ static void rgb_led_clear(void) {
   if (!s_rgb_strip || !rgb_lock()) {
     return;
   }
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+  s_cube_logo = (cube_rgb_t){0};
+  s_cube_logo_hsv = false;
+#endif
   led_strip_set_pixel(s_rgb_strip, 0, 0, 0, 0);
 #ifndef CONFIG_PRODUCT_ANYPLAY_CUBE
   led_strip_refresh(s_rgb_strip);
@@ -548,6 +644,10 @@ static void rgb_led_set_vu(float norm, float bass_ratio) {
   }
 
   if (rgb_lock()) {
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+    s_cube_logo = (cube_rgb_t){hue, sat, val};
+    s_cube_logo_hsv = true;
+#endif
     led_strip_set_pixel_hsv(s_rgb_strip, 0, hue, sat, val);
 #ifndef CONFIG_PRODUCT_ANYPLAY_CUBE
     led_strip_refresh(s_rgb_strip);
@@ -573,6 +673,15 @@ static void rgb_led_set_vu(float norm, float bass_ratio) {
   (void)norm;
   (void)bass_ratio;
 }
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+void led_recovery_set(led_recovery_t mode) {
+  (void)mode;
+}
+bool led_recovery_visible(led_recovery_t mode) {
+  (void)mode;
+  return false;
+}
+#endif
 #endif
 
 // ============================================================================
@@ -898,6 +1007,25 @@ esp_err_t led_set_indicator_brightness(uint8_t brightness) {
 
 uint8_t led_get_indicator_brightness(void) {
   return s_indicator_brightness;
+}
+void led_toggle_lights(void) {
+  __atomic_fetch_xor(&s_user_lights_enabled, 1U, __ATOMIC_ACQ_REL);
+#if CONFIG_LED_RGB_GPIO >= 0
+  portENTER_CRITICAL(&s_logo_mux);
+  s_feedback_pending = false;
+  s_feedback_cancel = true;
+  portEXIT_CRITICAL(&s_logo_mux);
+#endif
+}
+bool led_lights_enabled(void) {
+  return __atomic_load_n(&s_user_lights_enabled, __ATOMIC_ACQUIRE);
+}
+void led_button_feedback(void) {
+#if CONFIG_LED_RGB_GPIO >= 0
+  portENTER_CRITICAL(&s_logo_mux);
+  s_feedback_pending = true;
+  portEXIT_CRITICAL(&s_logo_mux);
+#endif
 }
 #endif
 

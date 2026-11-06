@@ -46,6 +46,39 @@ menu "Airplay ESP Configuration"
     # Board configuration is now in components/boards/Kconfig.projbuild
     
     menu "LED Configuration"
+        menu "Cube indicator colour calibration (pixels 2-5 only)"
+            depends on PRODUCT_ANYPLAY_CUBE
+            config CUBE_INDICATOR_WEIGHT_R
+                int "Red relative light output (units of 0.0001)"
+                range 1 10000
+                default 3125
+            config CUBE_INDICATOR_WEIGHT_G
+                int "Green relative light output and reference (units of 0.0001)"
+                range 1 10000
+                default 5391
+            config CUBE_INDICATOR_WEIGHT_B
+                int "Blue relative light output (units of 0.0001)"
+                range 1 10000
+                default 1484
+                help
+                    Initial estimates, not universal WS2812 calibration.
+                    Measure the actual LEDs with their diffuser and supply.
+                    Mixed colours are uniformly reduced to the green reference;
+                    weaker colours are never amplified. Relative ratios matter,
+                    so these three weights do not have to sum to 10000.
+            config CUBE_INDICATOR_GAMMA
+                int "Indicator intensity exponent (100 = linear PWM)"
+                range 100 300
+                default 100
+                help
+                    Default bypasses Gamma. Optional perceptual control curve:
+                    200 means exponent 2.0. Applied once to the effective maximum
+                    brightness, before the unchanged cosine breathing envelope.
+                    Uses a common scalar, preserving RGB ratios. Higher values
+                    darken low settings; this is not an sRGB transfer function or
+                    a measured LED response correction. Does not affect LOGO.
+        endmenu
+
         config LED_STATUS_BRIGHTNESS
             int "Status LED brightness (0-100% duty for the on phase)"
             range 0 255
