@@ -51,9 +51,10 @@ vm.runInContext(source, context);
 const el = id => elements.get(id);
 const status = {
   enabled: true, online: true, ready: true, boot: 'boot-a', cache_age_ms: 12,
-  summary: { bt_state: 'connected', stream_state: 'running', codec: 'sbc', peer: 'AA:BB:CC:DD:EE:FF' },
+  summary: { bt_state: 'connected', conn_id: 3, stream_state: 'running', codec: 'sbc', peer: 'AA:BB:CC:DD:EE:FF' },
   link: { audio_mtu: 869, encoder_bps: 325000, negotiated_sample_rate: 44100 },
-  settings: { auto_connect: true, volume_sync: true, codec: 'sbc', aac_bitrate: 256000 },
+  settings: { auto_connect: true, volume_sync: true, keep_awake: false, codec: 'sbc', aac_bitrate: 256000 },
+  battery: { conn_id: 3, supported: true, state: 'normal', updated_ms: '1000' },
   target_volume: 64, airplay_db: -15, volume: { value: 63, age_ms: 100 },
   volume_mode: 'physical', volume_reason: 'speaker_absolute_volume',
   playback_progress: { position_ms: 42000, duration_ms: 180000, supported: true,
@@ -68,7 +69,21 @@ assert(el('bt-track-progress').textContent.includes('41.9'));
 assert(el('bt-track-progress').textContent.includes('180.0'));
 assert.equal(el('bt-state').textContent, '已连接', 'Transmission state must not claim audible playback');
 assert(!el('bt-notice').textContent.includes('speaker_absolute_volume'), 'Internal policy reasons belong in diagnostics');
+assert.equal(el('bt-battery').textContent,'正常');
+for(const [state,label] of [['warning','电量低'],['critical','电量严重不足'],['external','外接电源'],['full_charge','已充满'],[null,'未知'],['__proto__','未知']]){
+  context.btRenderStatus({...status,battery:{...status.battery,state}});
+  assert.equal(el('bt-battery').textContent,label);
+  assert(!el('bt-battery').textContent.includes('%'),'Battery status must not invent a percentage');
+}
+context.btRenderStatus({...status,battery:{...status.battery,conn_id:2,state:'critical'}});
+assert.equal(el('bt-battery').textContent,'未知','A previous connection battery must not be shown');
+context.btRenderStatus({...status,battery:{supported:false,state:null}});
+assert.equal(el('bt-battery').textContent,'不支持读取');
+context.cur='en';context.btRenderStatus({...status,battery:{...status.battery,state:'critical'}});
+assert.equal(el('bt-battery').textContent,'Critically low');
+context.cur='zh';
 context.btRenderStatus({...status, online: false});
+assert.equal(el('bt-battery').textContent,'未知','Offline sender invalidates the displayed battery state');
 assert.equal(el('bt-state').textContent, '未知', 'Cached connection state must not appear current while the module is offline');
 assert(!el('bt-notice').textContent.includes('UART'), 'Ordinary offline feedback must not expose hardware wiring details');
 context.btRenderStatus(status);
@@ -169,6 +184,27 @@ async function run() {
   assert.equal(context.btToggleDirty.volume_sync, undefined);
   assert(savedControls.includes(el('bt-volume-sync')));
   assert(el('bt-volume-sync-msg').textContent.includes('完成'));
+
+  el('bt-keep-awake').checked=true;
+  context.btMarkToggleDirty('keep_awake');
+  context.btRenderStatus(status);
+  assert.equal(el('bt-keep-awake').checked,true,'Polling preserves the sleep-prevention draft');
+  let keepAwakeRequest;
+  context.btFetch=async(path,body)=>{keepAwakeRequest={path,body};return {operation_id:23};};
+  await context.btSaveToggle('keep_awake',el('bt-keep-awake'));
+  assert.equal(keepAwakeRequest.path,'/api/bt/settings');
+  assert.equal(keepAwakeRequest.body.keep_awake,true);
+  assert.equal(context.btOperations.get(23).target,'bt-keep-awake-msg');
+  assert.equal(el('bt-keep-awake-save').disabled,true);
+  context.btFetch=async()=>({state:'failed'});
+  await context.btPollOperations();context.btRenderStatus(status);
+  assert.equal(el('bt-keep-awake').checked,true,'Failed operation preserves the sleep-prevention edit');
+  context.btFetch=async()=>({operation_id:24});
+  await context.btSaveToggle('keep_awake',el('bt-keep-awake'));
+  context.btFetch=async()=>({state:'done'});
+  await context.btPollOperations();
+  assert.equal(context.btToggleDirty.keep_awake,undefined);
+  assert(savedControls.includes(el('bt-keep-awake')));
 
   // Codec submission is not completion. Preserve both draft values if the
   // queued save fails; cancellation restores ordinary polling updates.

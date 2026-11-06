@@ -35,11 +35,12 @@ class Element {
   }
   set textContent(value) { this.text = String(value); this.children = []; }
   get textContent() { return this.text || this.children.map(c => c.textContent).join(''); }
-  set innerHTML(value) { this.text = value; }
+  set innerHTML(value) { this.text = value; this.children = []; }
   append(...nodes) { this.children.push(...nodes); }
   appendChild(node) { this.children.push(node); return node; }
   replaceChildren(...nodes) { this.text = ''; this.children = nodes; }
   setAttribute(key, value) { this.attributes[key] = value; }
+  removeAttribute(key) { delete this.attributes[key]; }
   addEventListener() {} getAttribute(key) { return this.attributes[key] || ''; }
   focus() {} select() {} setSelectionRange() {}
   querySelector() { return new Element(); } checkValidity() { return true; }
@@ -50,6 +51,10 @@ async function verifyProduct(product, capabilities) {
   const elements = new Map(ids.map(id => [id, new Element()]));
   const requests = [], scripts = [], timers = [];
   let otaError = false;
+  let airplayError = false, buttonError = false;
+  const buttonState={success:true,single_click:'mute_toggle',double_click:'lights_toggle',long_press:'bt_reconnect'};
+  const airplayState = {success:true,icon:'homepod_mini',model:'AudioAccessory5,1',name:product==='anyplay-cube'?'⚠️ My speaker':'My speaker',advertised:true,
+    ...(product==='anyplay-cube'?{disconnected_warning:true,battery_warning:true,battery_warning_level:'warning'}:{})};
   let assetOverride = {};
   const document = {
     hidden: false, title: '', documentElement: new Element(), body: new Element(),
@@ -78,7 +83,7 @@ async function verifyProduct(product, capabilities) {
       assert(new Set(['/product-manifest.json', '/api/system/info', '/api/led/brightness',
         '/api/audio/channel', '/api/audio/dual', '/api/audio/sync', '/api/audio/calibration', '/api/bt/status',
         '/api/audio/volume_protection', '/api/display/sleep', '/api/display/title_mode',
-        '/api/bt/media_display', '/api/ota/update', '/api/device/name-follow', '/api/bt/devices?type=discovered', '/api/bt/devices?type=bonded']).has(url), `Unexpected API: ${url}`);
+        '/api/bt/media_display', '/api/ota/update', '/api/device/name-follow', '/api/device/button', '/api/device/airplay', '/api/bt/devices?type=discovered', '/api/bt/devices?type=bonded']).has(url), `Unexpected API: ${url}`);
       requests.push({ url, options });
       let data = { success: true };
       if (url === '/product-manifest.json') data = {
@@ -98,11 +103,16 @@ async function verifyProduct(product, capabilities) {
       if (url === '/api/led/brightness') Object.assign(data, { brightness: 255, indicator_brightness: 38 });
       if (url === '/api/audio/calibration') Object.assign(data, { state: 'idle', active: false });
       if (url === '/api/device/name-follow') Object.assign(data, { enabled: false, name: 'My speaker', connected: false, speaker_name: null, synced: false, advertised: true });
+      if(url==='/api/device/button'){if(options&&options.method==='POST'&&!buttonError)Object.assign(buttonState,JSON.parse(options.body));Object.assign(data,buttonState);}
+      if (url === '/api/device/airplay') {
+        if (options&&options.method==='POST'&&!airplayError) Object.assign(airplayState,JSON.parse(options.body));
+        Object.assign(data,airplayState);
+      }
       if (url === '/api/bt/status') Object.assign(data, { enabled: true, online: false, settings: {} });
       if (url === '/api/audio/volume_protection') Object.assign(data, { percent: 70 });
       if (url === '/api/display/sleep') Object.assign(data, { standby: 60, playing: -1 });
       if (url === '/api/display/title_mode') Object.assign(data, { mode: 'model' });
-      return { ok: !(otaError && url === '/api/ota/update'), status: otaError ? 400 : 200,
+      return { ok: !(buttonError&&url==='/api/device/button')&&!(otaError && url === '/api/ota/update')&&!(airplayError&&url==='/api/device/airplay'), status: otaError ? 400 : 200,
         json: async () => data, text: async () => 'Firmware belongs to another product' };
     },
   });
@@ -118,10 +128,31 @@ async function verifyProduct(product, capabilities) {
   assert.equal(urls.some(u => anyOnly.test(u)), product === 'anyplay-cube');
   assert.equal(urls.some(u => dspOnly.test(u)), product === 'dspbox-pro');
   assert.equal(scripts.length, product === 'anyplay-cube' ? 1 : 0);
+  assert.equal(elements.get('button-card').hidden,product!=='anyplay-cube');
+  assert.equal(urls.includes('/api/device/button'),product==='anyplay-cube');
+  if(product==='anyplay-cube'){
+    assert.equal(elements.get('button-single').value,'mute_toggle');
+    assert.equal(elements.get('button-double').value,'lights_toggle');
+    assert.equal(elements.get('button-long').value,'bt_reconnect');
+    elements.get('button-single').value='next_track';
+    buttonError=true; await context.saveButtonMapping();
+    assert.equal(elements.get('button-single').value,'next_track');
+    assert.equal(buttonState.single_click,'mute_toggle');
+    buttonError=false; await context.saveButtonMapping();
+    assert.equal(buttonState.single_click,'next_track');
+    await context.restoreButtonMapping();assert.equal(buttonState.single_click,'mute_toggle');
+    assert.equal(buttonState.double_click,'lights_toggle');assert.equal(buttonState.long_press,'bt_reconnect');
+    buttonError=true;await context.loadButtonMapping();assert.equal(elements.get('button-msg').children.at(-1).textContent,'btn_retry');
+    buttonError=false;await context.loadButtonMapping();assert.equal(elements.get('button-save').disabled,false);
+  }
   assert.equal(elements.get('bt-card').hidden, product !== 'anyplay-cube');
   assert.equal(elements.get('tab-bt').hidden, product !== 'anyplay-cube');
   assert.equal(elements.get('cube-codec-card').hidden, product !== 'anyplay-cube');
   assert.equal(elements.get('cube-volume-card').hidden, product !== 'anyplay-cube');
+  assert.equal(elements.get('cube-keep-awake-card').hidden, product !== 'anyplay-cube');
+  assert.equal(elements.get('airplay-identity-card').hidden, product === 'generic');
+  assert.equal(elements.get('airplay-warning-section').hidden, product !== 'anyplay-cube');
+  assert.equal(urls.includes('/api/device/airplay'),product!=='generic');
   assert.equal(elements.get('name-follow-group').hidden, product !== 'anyplay-cube');
   assert.equal(elements.get('indicator-brightness-group').hidden, product !== 'anyplay-cube');
   assert.equal(elements.get('led-brightness').value, 255);
@@ -135,6 +166,46 @@ async function verifyProduct(product, capabilities) {
     assert.equal(elements.get('led-brightness').value, 255);
   }
   assert.equal(urls.includes('/api/device/name-follow'), product === 'anyplay-cube');
+  if(product!=='generic'){
+    assert.equal(elements.get('airplay-icon').value,'homepod_mini');
+    assert.equal(elements.get('airplay-current-name').textContent,product==='anyplay-cube'?'⚠️ My speaker':'My speaker');
+    assert.equal(elements.get('dev-name').value,'My speaker','Runtime warning prefix must not enter the editable base name');
+    elements.get('airplay-icon-section').dataset.unsaved='';
+    elements.get('airplay-icon').value='speaker';
+    await context.loadAirplayIdentity();
+    assert.equal(elements.get('airplay-icon').value,'speaker','Polling preserves an unsaved icon selection');
+    airplayError=true;
+    await context.saveAirplayIcon();
+    assert.equal(elements.get('airplay-icon').value,'speaker','Failed save preserves the icon draft');
+    assert.equal(airplayState.icon,'homepod_mini');
+    airplayError=false;
+    await context.saveAirplayIcon();
+    assert.deepEqual(JSON.parse(requests.at(-1).options.body),{icon:'speaker'});
+    assert.equal(airplayState.icon,'speaker');
+    if(product==='anyplay-cube'){
+      assert.equal(elements.get('airplay-disconnected-warning').checked,true);
+      assert.equal(elements.get('airplay-battery-warning').checked,true);
+      assert.equal(elements.get('airplay-battery-warning-level').value,'warning');
+      elements.get('airplay-warning-section').dataset.unsaved='';
+      elements.get('airplay-battery-warning').checked=false;
+      elements.get('airplay-battery-warning-level').value='critical';
+      await context.loadAirplayIdentity();
+      assert.equal(elements.get('airplay-battery-warning').checked,false,'Polling preserves unsaved warning settings');
+      assert.equal(elements.get('airplay-battery-warning-level').disabled,true);
+      await context.saveAirplayWarnings();
+      assert.deepEqual(JSON.parse(requests.at(-1).options.body),{disconnected_warning:true,battery_warning:false,battery_warning_level:'critical'});
+      assert.equal(airplayState.icon,'speaker','Warning save does not overwrite icon');
+      assert.equal(elements.get('bt-keep-awake').checked,false);
+    }
+    context.airplayIdentityState=null;
+    airplayError=true;
+    await context.loadAirplayIdentity();
+    assert.equal(elements.get('airplay-icon').disabled,true,'Failed initial read must not enable saving markup defaults');
+    assert.equal(elements.get('airplay-icon-msg').children.at(-1).getAttribute('data-i18n'),'btn_retry');
+    airplayError=false;
+    await context.loadAirplayIdentity();
+    assert.equal(elements.get('airplay-icon').disabled,false);
+  }
   assert.equal(elements.get('volume-protection-card').hidden, product !== 'dspbox-pro');
   assert.equal(elements.get('display-sleep-group').hidden, product !== 'dspbox-pro');
   assert.equal(elements.get('chan-group').style.display, product === 'dspbox-pro' ? 'none' : '');
@@ -169,8 +240,8 @@ async function verifyProduct(product, capabilities) {
 }
 
 (async () => {
-  await verifyProduct('anyplay-cube', { bt_transmitter: true, audio_sync: true, name_follow: true });
-  await verifyProduct('dspbox-pro', { bp1048: true, display: true, volume_protection: true });
+  await verifyProduct('anyplay-cube', { bt_transmitter: true, audio_sync: true, name_follow: true, airplay_identity: true, button: true });
+  await verifyProduct('dspbox-pro', { bp1048: true, display: true, volume_protection: true, airplay_identity: true });
   await verifyProduct('generic', {});
   console.log('Product WebUI passed: capability isolation, upstream controls, identity, bilingual Bluetooth and rejected OTA.');
 })().catch(error => { console.error(error); process.exitCode = 1; });

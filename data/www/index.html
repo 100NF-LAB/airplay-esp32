@@ -122,6 +122,7 @@
 <div class='info-item'><label><span data-i18n='anyplay_2'>UART sender</span></label><span id='bt-online'>-</span></div>
 <div class='info-item'><label><span data-i18n='anyplay_3'>Bluetooth / media</span></label><span id='bt-state'>-</span></div>
 <div class='info-item' style='grid-column:1/-1'><label><span data-i18n='anyplay_4'>Current speaker</span></label><span id='bt-peer'>-</span></div>
+<div class='info-item'><label data-i18n='bt_battery_label'>Speaker battery</label><span id='bt-battery'>—</span></div>
 
 
 
@@ -183,6 +184,10 @@
 <section class='card setting-section' id='cube-volume-card' hidden><h2 data-i18n='card_volume_sync'>Volume sync</h2>
 <label class='bt-toggle'><input type='checkbox' id='bt-volume-sync' onchange='btMarkToggleDirty("volume_sync")'><span data-i18n='anyplay_11'>Sync AirPlay volume to the speaker (digital fallback if unsupported)</span></label><p class='hint' data-i18n='bt_volume_sync_help'>Follow AirPlay volume changes on the speaker.</p><div class='info-grid'><div class='info-item'><label><span data-i18n='anyplay_8'>Actual speaker volume</span></label><span id='bt-volume-actual'>-</span></div></div><button class='btn btn-primary' id='bt-volume-sync-save' onclick='btSaveToggle("volume_sync",document.getElementById("bt-volume-sync"))' data-i18n='bt_save_volume_sync'>Save volume sync</button><div id='bt-volume-sync-msg' role='status'></div>
 </section>
+<section class='card setting-section' id='cube-keep-awake-card' hidden><h2 data-i18n='keep_awake_title'>Prevent speaker sleep</h2>
+<label class='bt-toggle'><input type='checkbox' id='bt-keep-awake' onchange='btMarkToggleDirty("keep_awake")' disabled><span data-i18n='keep_awake_label'>Keep the speaker awake</span></label>
+<p class='hint' data-i18n='keep_awake_help'>Send silent audio to the connected speaker while music is paused or AirPlay is disconnected.</p>
+<button class='btn btn-primary' id='bt-keep-awake-save' onclick='btSaveToggle("keep_awake",document.getElementById("bt-keep-awake"))' disabled data-i18n='btn_save'>Save</button><div id='bt-keep-awake-msg' role='status'></div></section>
 <div class='card setting-section' id='audio-sync-group' hidden><h2 data-i18n='card_audio_timing'>Playback timing</h2>
 <div class='form-group' style='margin-top:18px'><label for='audio-sync-offset'><span data-i18n='audio_sync_label'>Audio Sync Offset (ms)</span></label>
 <input type='number' id='audio-sync-offset' min='-1000' max='1000' step='1' value='0' aria-describedby='audio-sync-help'>
@@ -232,6 +237,17 @@
 <p id='name-follow-status' class='hint' role='status' hidden></p><div id='name-follow-msg' role='status'></div>
 </div>
 </section>
+<section class='card' id='airplay-identity-card' hidden><h2 data-i18n='airplay_appearance_title'>AirPlay appearance</h2>
+<div class='setting-section' id='airplay-icon-section'><div class='form-group'><label for='airplay-icon' data-i18n='airplay_icon_label'>AirPlay icon</label>
+<select id='airplay-icon' disabled><option value='homepod' data-i18n='airplay_icon_homepod'>HomePod</option><option value='homepod_mini' data-i18n='airplay_icon_homepod_mini' selected>HomePod mini</option><option value='homepod_2' data-i18n='airplay_icon_homepod_2'>HomePod (2nd generation)</option><option value='apple_tv' data-i18n='airplay_icon_apple_tv'>Apple TV</option><option value='airport_express' data-i18n='airplay_icon_airport_express'>AirPort Express</option><option value='mac_mini' data-i18n='airplay_icon_mac_mini'>Mac mini</option><option value='imac' data-i18n='airplay_icon_imac'>iMac</option><option value='macbook_pro' data-i18n='airplay_icon_macbook_pro'>MacBook Pro</option><option value='speaker' data-i18n='airplay_icon_speaker'>Generic speaker</option></select></div>
+<p class='hint' data-i18n='airplay_icon_help'>iOS chooses the icon. Reopen the AirPlay list after changing this setting.</p>
+<button class='btn btn-primary' id='airplay-icon-save' onclick='saveAirplayIcon()' disabled data-i18n='btn_save'>Save</button><div id='airplay-icon-msg' role='status'></div></div>
+<div class='setting-section' id='airplay-warning-section' hidden>
+<label class='bt-toggle'><input type='checkbox' id='airplay-disconnected-warning' checked disabled><span data-i18n='airplay_disconnected_warning'>Show ⚠️ before the name when Bluetooth is disconnected</span></label>
+<label class='bt-toggle'><input type='checkbox' id='airplay-battery-warning' checked disabled onchange='refreshAirplayIdentityControls()'><span data-i18n='airplay_battery_warning'>Show 🪫 before the name when the speaker battery is low</span></label>
+<div class='form-group'><label for='airplay-battery-warning-level' data-i18n='airplay_battery_warning_level'>Battery warning</label><select id='airplay-battery-warning-level' disabled><option value='warning' data-i18n='airplay_battery_warning_any'>Low or critically low</option><option value='critical' data-i18n='airplay_battery_warning_critical'>Critically low only</option></select></div>
+<button class='btn btn-primary' id='airplay-warning-save' onclick='saveAirplayWarnings()' disabled data-i18n='btn_save'>Save</button><div id='airplay-warning-msg' role='status'></div></div>
+<p class='hint'><span data-i18n='airplay_current_name'>Name in AirPlay: </span><span id='airplay-current-name'>—</span></p></section>
 <section class='card local-access-card setting-section' id='hostname-card'>
 <h2 data-i18n='address_title'>Local access</h2>
 <div class='form-group'><label class='label' for='hostname-input' data-i18n='hostname_label'>Hostname</label><div class='hostname-field'><input id='hostname-input' type='text' autocapitalize='none' autocomplete='off' spellcheck='false' aria-describedby='hostname-rules' oninput='updateHostnameInput()' disabled><span>.local</span></div><p class='hint' id='hostname-rules' data-i18n='hostname_rules' hidden>Use 1–31 letters, numbers or hyphens. Start and end with a letter or number.</p></div>
@@ -248,6 +264,16 @@
 <div class='slider-row'><input type='range' id='indicator-brightness' min='0' max='255' value='38' oninput='document.getElementById("indicator-pct").textContent=Math.round(this.value/255*100)+"%"'>
 <span id='indicator-pct'>15%</span></div></div><button class='btn btn-primary' onclick='saveIndicatorBrightness()' data-i18n='btn_save_brightness'>Save brightness</button><div id='indicator-brightness-msg'></div></div>
 </section>
+<section class='card' id='button-card' hidden><h2 data-i18n='button_title'>Button</h2>
+<div class='setting-section' id='button-section'>
+<div class='form-group'><label class='label' for='button-single' data-i18n='button_single'>Single click</label><select class='select' id='button-single' disabled></select></div>
+<div class='form-group'><label class='label' for='button-double' data-i18n='button_double'>Double click</label><select class='select' id='button-double' disabled></select></div>
+<div class='form-group'><label class='label' for='button-long' data-i18n='button_long'>Hold 2–5 seconds, then release</label><select class='select' id='button-long' disabled></select></div>
+<p class='hint' data-i18n='button_timing'>Single click waits 350 ms. Release after 2 seconds and before 5 seconds for the selected action. At 5 seconds all LEDs flash red; release to cancel. Hold for 10 seconds to reset both boards.</p>
+<p class='hint' data-i18n='button_media_help'>Playback control depends on the AirPlay app. Without remote control, play/pause toggles local mute; track skipping is unavailable.</p>
+<p class='hint' data-i18n='button_lights_help'>The light switch controls all five LEDs. Brightness settings are retained; lights turn on again after restart.</p>
+<div class='actions'><button class='btn btn-primary' id='button-save' onclick='saveButtonMapping()' disabled data-i18n='btn_save'>Save</button><button class='btn btn-secondary' id='button-reset' onclick='restoreButtonMapping()' disabled data-i18n='button_restore'>Restore defaults</button></div><div id='button-msg' role='status'></div>
+</div></section>
 <section class='card' id='screen-card' hidden><h2 data-i18n='card_screen'>Screen</h2>
 <div id='display-sleep-group' hidden><div class='setting-section'>
 <div class='form-group'><label class='label' for='display-sleep-standby' data-i18n='lbl_display_sleep_standby'>Standby Sleep</label>
@@ -392,7 +418,7 @@ function initSettingsTracking(){
   window.addEventListener('beforeunload',function(event){if(document.querySelector('[data-unsaved]')){event.preventDefault();event.returnValue='';}});
 }
 function guardSettingSaves(){
-  var sections={saveName:'dev-name',saveNameFollow:'name-follow-enabled',saveBrightness:'led-brightness',saveIndicatorBrightness:'indicator-brightness',saveChannel:'chan-mode',saveDual:'dual-mode',saveVolProtect:'vol-protect',saveDisplaySleep:'display-sleep-standby',saveDisplayTitle:'display-title',saveBtMediaDisplay:'bt-media-display'};
+  var sections={saveName:'dev-name',saveNameFollow:'name-follow-enabled',saveAirplayIcon:'airplay-icon',saveAirplayWarnings:'airplay-disconnected-warning',saveBrightness:'led-brightness',saveIndicatorBrightness:'indicator-brightness',saveChannel:'chan-mode',saveDual:'dual-mode',saveVolProtect:'vol-protect',saveDisplaySleep:'display-sleep-standby',saveDisplayTitle:'display-title',saveBtMediaDisplay:'bt-media-display'};
   Object.keys(sections).forEach(function(name){
     var action=window[name];
     window[name]=async function(){
@@ -403,7 +429,7 @@ function guardSettingSaves(){
       var controls=Array.from(section.querySelectorAll('input,select,button')).map(function(control){return {control:control,disabled:control.disabled};});
       controls.forEach(function(item){item.control.disabled=true;});
       try{return await action.apply(this,arguments);}
-      finally{controls.forEach(function(item){item.control.disabled=item.disabled;});delete section.dataset.saving;section.removeAttribute('aria-busy');if(window.refreshSelectControls)window.refreshSelectControls();refreshNameFollowControls();}
+      finally{controls.forEach(function(item){item.control.disabled=item.disabled;});delete section.dataset.saving;section.removeAttribute('aria-busy');if(window.refreshSelectControls)window.refreshSelectControls();refreshNameFollowControls();refreshAirplayIdentityControls();}
     };
   });
 }
@@ -715,6 +741,115 @@ async function saveNameFollow(){
   catch(error){msg('name-follow-msg',t('msg_error'),'err');}
   finally{nameFollowBusy=false;refreshNameFollowControls();}
 }
+var buttonState=null,buttonBusy=false;
+var buttonActions=['none','mute_toggle','play_pause','next_track','prev_track','volume_up','volume_down','lights_toggle','bt_reconnect','bt_disconnect','keep_awake_toggle','restart'];
+function refreshButtonControls(){
+  if(!(window.PRODUCT_CAPABILITIES||{}).button)return;
+  ['button-single','button-double','button-long','button-save','button-reset'].forEach(function(id){document.getElementById(id).disabled=!buttonState||buttonBusy;});
+  if(window.refreshSelectControls)window.refreshSelectControls();
+}
+function renderButtonMapping(state){
+  buttonState=state;
+  ['single_click','double_click','long_press'].forEach(function(key,index){
+    var select=document.getElementById(['button-single','button-double','button-long'][index]);
+    select.replaceChildren();
+    buttonActions.forEach(function(action){var option=document.createElement('option');option.value=action;option.textContent=t('button_action_'+action);option.setAttribute('data-i18n','button_action_'+action);select.appendChild(option);});
+    select.value=state[key];
+  });
+  markSettingsSaved(document.getElementById('button-single'));
+  refreshButtonControls();
+}
+async function requestButtonMapping(body){
+  var abort=new AbortController(),timer=setTimeout(function(){abort.abort();},8000);
+  try{
+    var options={cache:'no-store',signal:abort.signal};
+    if(body!==undefined){options.method='POST';options.headers={'Content-Type':'application/json'};options.body=JSON.stringify(body);}
+    var response=await fetch('/api/device/button',options),state=await response.json();
+    if(!response.ok||!state.success||['single_click','double_click','long_press'].some(function(key){return buttonActions.indexOf(state[key])<0;}))throw new Error('Button settings unavailable');
+    return state;
+  }finally{clearTimeout(timer);}
+}
+async function loadButtonMapping(){
+  if(!(window.PRODUCT_CAPABILITIES||{}).button||buttonBusy)return;
+  buttonBusy=true;refreshButtonControls();
+  try{renderButtonMapping(await requestButtonMapping());document.getElementById('button-msg').replaceChildren();}
+  catch(error){msg('button-msg',t('msg_load_failed'),'err');var retry=document.createElement('button');retry.type='button';retry.className='btn btn-secondary';retry.textContent=t('btn_retry');retry.setAttribute('data-i18n','btn_retry');retry.onclick=loadButtonMapping;document.getElementById('button-msg').appendChild(retry);}
+  finally{buttonBusy=false;refreshButtonControls();}
+}
+async function persistButtonMapping(body){
+  if(!buttonState||buttonBusy)return;
+  var section=document.getElementById('button-section');
+  buttonBusy=true;section.dataset.saving='true';section.setAttribute('aria-busy','true');refreshButtonControls();
+  try{renderButtonMapping(await requestButtonMapping(body));msg('button-msg',t('msg_saved'),'ok');}
+  catch(error){msg('button-msg',t('msg_error'),'err');}
+  finally{buttonBusy=false;delete section.dataset.saving;section.removeAttribute('aria-busy');refreshButtonControls();}
+}
+function saveButtonMapping(){return persistButtonMapping({single_click:document.getElementById('button-single').value,double_click:document.getElementById('button-double').value,long_press:document.getElementById('button-long').value});}
+function restoreButtonMapping(){return persistButtonMapping({single_click:'mute_toggle',double_click:'lights_toggle',long_press:'bt_reconnect'});}
+var airplayIdentityState=null,airplayIdentityLoading=false,airplayIdentitySaving=false,airplayIdentityEpoch=0,airplayIdentityReadError=false;
+var airplayIconIds=['homepod','homepod_mini','homepod_2','apple_tv','airport_express','mac_mini','imac','macbook_pro','speaker'];
+function refreshAirplayIdentityControls(){
+  if(!(window.PRODUCT_CAPABILITIES||{}).airplay_identity)return;
+  var ready=!!airplayIdentityState&&!airplayIdentitySaving;
+  ['airplay-icon','airplay-icon-save','airplay-disconnected-warning','airplay-battery-warning','airplay-warning-save'].forEach(function(id){
+    var control=document.getElementById(id),section=control.closest&&control.closest('.setting-section');
+    control.disabled=!ready||!!(section&&section.dataset.saving);
+  });
+  document.getElementById('airplay-battery-warning-level').disabled=!ready||!document.getElementById('airplay-battery-warning').checked||!!document.getElementById('airplay-warning-section').dataset.saving;
+  if(window.refreshSelectControls)window.refreshSelectControls();
+}
+function renderAirplayIdentity(state,replaceSection){
+  airplayIdentityState=state;
+  document.getElementById('airplay-current-name').textContent=state.name;
+  var iconSection=document.getElementById('airplay-icon-section');
+  if(replaceSection==='airplay-icon-section'||!('unsaved' in iconSection.dataset)&&!iconSection.dataset.saving){
+    document.getElementById('airplay-icon').value=state.icon;markSettingsSaved(document.getElementById('airplay-icon'));
+  }
+  var warningSection=document.getElementById('airplay-warning-section');
+  if((window.PRODUCT_CAPABILITIES||{}).bt_transmitter&&(replaceSection==='airplay-warning-section'||!('unsaved' in warningSection.dataset)&&!warningSection.dataset.saving)){
+    document.getElementById('airplay-disconnected-warning').checked=state.disconnected_warning;
+    document.getElementById('airplay-battery-warning').checked=state.battery_warning;
+    document.getElementById('airplay-battery-warning-level').value=state.battery_warning_level;
+    markSettingsSaved(document.getElementById('airplay-battery-warning'));
+  }
+  refreshAirplayIdentityControls();
+}
+async function fetchAirplayIdentity(body){
+  var abort=new AbortController(),timer=setTimeout(function(){abort.abort();},8000);
+  try{
+    var options={cache:'no-store',signal:abort.signal};
+    if(body!==undefined){options.method='POST';options.headers={'Content-Type':'application/json'};options.body=JSON.stringify(body);}
+    var response=await fetch('/api/device/airplay',options),state=await response.json();
+    if(!response.ok||!state.success||airplayIconIds.indexOf(state.icon)<0||typeof state.name!=='string')throw new Error('AirPlay settings unavailable');
+    if((window.PRODUCT_CAPABILITIES||{}).bt_transmitter&&(typeof state.disconnected_warning!=='boolean'||typeof state.battery_warning!=='boolean'||['warning','critical'].indexOf(state.battery_warning_level)<0))throw new Error('AirPlay warning settings unavailable');
+    return state;
+  }finally{clearTimeout(timer);}
+}
+async function loadAirplayIdentity(){
+  if(!(window.PRODUCT_CAPABILITIES||{}).airplay_identity||airplayIdentityLoading||airplayIdentitySaving)return;
+  var epoch=airplayIdentityEpoch;airplayIdentityLoading=true;
+  if(!airplayIdentityState)msg('airplay-icon-msg',t('status_loading'),'info');
+  try{
+    var state=await fetchAirplayIdentity();
+    if(epoch===airplayIdentityEpoch){renderAirplayIdentity(state);if(airplayIdentityReadError||!document.getElementById('airplay-icon').dataset.loaded)document.getElementById('airplay-icon-msg').replaceChildren();document.getElementById('airplay-icon').dataset.loaded='true';airplayIdentityReadError=false;}
+  }catch(error){
+    if(epoch!==airplayIdentityEpoch)return;
+    airplayIdentityReadError=true;msg('airplay-icon-msg',t('msg_load_failed'),'err');
+    var button=document.createElement('button');button.type='button';button.className='btn btn-secondary';button.textContent=t('btn_retry');button.setAttribute('data-i18n','btn_retry');button.onclick=loadAirplayIdentity;document.getElementById('airplay-icon-msg').appendChild(button);
+  }finally{airplayIdentityLoading=false;refreshAirplayIdentityControls();}
+}
+async function saveAirplayIdentity(body,section,message){
+  if(!airplayIdentityState||airplayIdentitySaving)return;
+  airplayIdentitySaving=true;++airplayIdentityEpoch;refreshAirplayIdentityControls();
+  try{var state=await fetchAirplayIdentity(body);renderAirplayIdentity(state,section);msg(message,t('msg_saved'),'ok');}
+  catch(error){msg(message,t('msg_error'),'err');}
+  finally{airplayIdentitySaving=false;refreshAirplayIdentityControls();}
+}
+function saveAirplayIcon(){return saveAirplayIdentity({icon:document.getElementById('airplay-icon').value},'airplay-icon-section','airplay-icon-msg');}
+function saveAirplayWarnings(){
+  if(!(window.PRODUCT_CAPABILITIES||{}).bt_transmitter)return;
+  return saveAirplayIdentity({disconnected_warning:document.getElementById('airplay-disconnected-warning').checked,battery_warning:document.getElementById('airplay-battery-warning').checked,battery_warning_level:document.getElementById('airplay-battery-warning-level').value},'airplay-warning-section','airplay-warning-msg');
+}
 async function startOTA(){
   var f=document.getElementById('fw-file').files[0];if(!f){msg('ota-msg',t('msg_select_file'),'err');return;}
   document.getElementById('ota-btn').disabled=true;msg('ota-msg',t('msg_uploading'),'info');
@@ -866,13 +1001,18 @@ async function initProductFeatures(){
   if(!await verifyProductAssets())return;
   setLocalAccessEnabled(window.WEBUI_SCHEMA===3);
   var c=window.PRODUCT_CAPABILITIES||{};
+  document.getElementById('button-card').hidden=!c.button;
+  if(c.button)await loadButtonMapping();
+  document.getElementById('airplay-identity-card').hidden=!c.airplay_identity;
+  document.getElementById('airplay-warning-section').hidden=!c.bt_transmitter;
+  if(c.airplay_identity)await loadAirplayIdentity();
   document.getElementById('indicator-brightness-group').hidden=!c.bt_transmitter;
   var brightnessLabel=document.getElementById('led-brightness-label'),brightnessKey=c.bt_transmitter?'lbl_logo_brightness':'lbl_led_brightness';
   brightnessLabel.setAttribute('data-i18n',brightnessKey);brightnessLabel.textContent=t(brightnessKey);
   if(c.bt_transmitter)await loadIndicatorBrightness();
   document.getElementById('tab-bt').hidden=!c.bt_transmitter;
   document.getElementById('bt-card').hidden=!c.bt_transmitter;
-  ['cube-volume-card','cube-codec-card','cube-diagnostics-card'].forEach(function(id){document.getElementById(id).hidden=!c.bt_transmitter;});
+  ['cube-volume-card','cube-keep-awake-card','cube-codec-card','cube-diagnostics-card'].forEach(function(id){document.getElementById(id).hidden=!c.bt_transmitter;});
   document.getElementById('audio-sync-group').hidden=!c.audio_sync;
   document.getElementById('volume-protection-card').hidden=!c.volume_protection;
   document.getElementById('display-sleep-group').hidden=!c.display;
@@ -893,7 +1033,7 @@ async function initProductFeatures(){
   if(c.bp1048)await loadBtMediaDisplay();
   tabFromHash();
 }
-window.onLangChange=function(){tabFromHash();loadInfo();applyAmpLayout();if(typeof localAccess!=='undefined'&&localAccess&&typeof renderLocalAccess==='function')renderLocalAccess(localAccess,false);if(window.onAnyPlayCubeLangChange)window.onAnyPlayCubeLangChange();if(window.onDeviceFeaturesLangChange)window.onDeviceFeaturesLangChange();};
+window.onLangChange=function(){tabFromHash();loadInfo();applyAmpLayout();if(typeof localAccess!=='undefined'&&localAccess&&typeof renderLocalAccess==='function')renderLocalAccess(localAccess,false);if(airplayIdentityState)renderAirplayIdentity(airplayIdentityState);if(window.onAnyPlayCubeLangChange)window.onAnyPlayCubeLangChange();if(window.onDeviceFeaturesLangChange)window.onDeviceFeaturesLangChange();};
 window.onload=async function(){
   document.querySelectorAll('.main-nav .tab').forEach(function(btn){
     btn.addEventListener('click',function(){requestTab(btn.getAttribute('data-tab'));});
@@ -920,5 +1060,6 @@ window.onload=async function(){
   await initProductFeatures();
   setInterval(loadInfo,30000);
   if((window.PRODUCT_CAPABILITIES||{}).name_follow)setInterval(function(){if(!document.hidden)loadNameFollow();},5000);
+  if((window.PRODUCT_CAPABILITIES||{}).airplay_identity)setInterval(function(){if(!document.hidden)loadAirplayIdentity();},5000);
 };
 </script></body></html>

@@ -124,9 +124,10 @@ function btSettingsBusy(){return !!btSettingsPending||Array.from(btOperations.va
 async function btSaveToggle(name,input){
   if(!btStatus||!btStatus.enabled||btSettingsBusy())return;
   var requested=input.checked;input.disabled=true;btSettingsPending++;btToggleDirty[name]=true;
-  var target=name==='volume_sync'?'bt-volume-sync-msg':'bt-connection-msg';
-  var button=btEl(name==='volume_sync'?'bt-volume-sync-save':'bt-connection-save');if(button)button.disabled=true;
-  try{var body={};body[name]=requested;var id=await btSubmit('/api/bt/settings',body,btL(name==='volume_sync'?'保存音量同步':'保存连接设置'),target,input);
+  var target=name==='volume_sync'?'bt-volume-sync-msg':name==='keep_awake'?'bt-keep-awake-msg':'bt-connection-msg';
+  var button=btEl(name==='volume_sync'?'bt-volume-sync-save':name==='keep_awake'?'bt-keep-awake-save':'bt-connection-save');if(button)button.disabled=true;
+  var label=name==='keep_awake'?btCopy('keep_awake_save','保存防休眠设置','Save sleep prevention'):btL(name==='volume_sync'?'保存音量同步':'保存连接设置');
+  try{var body={};body[name]=requested;var id=await btSubmit('/api/bt/settings',body,label,target,input);
     if(id!=null){var operation=btOperations.get(id);operation.settings=true;operation.setting=name;}}
   finally{btSettingsPending--;input.disabled=!!(btStatus&&!btStatus.enabled)||btSettingsBusy();if(button)button.disabled=input.disabled;}}
 async function btSaveCodec(){
@@ -174,6 +175,14 @@ function btRenderStatus(status){
   btText('bt-online',!status.enabled?btL("未启用"):!status.online?btL("离线"):status.ready?btCopy('logs_connected','已连接','Connected'):btCopy('logs_connecting','正在连接…','Connecting…'));
   btText('bt-state',status.online?btState(summary.bt_state):btL("未知"));
   btText('bt-peer',status.online?(summary.peer||link.peer||btL("尚未连接")):'-');
+  var battery=status.battery||{},batteryKeys={normal:'bt_battery_normal',warning:'bt_battery_warning',critical:'bt_battery_critical',external:'bt_battery_external',full_charge:'bt_battery_full'};
+  var batteryFallback={normal:['正常','Normal'],warning:['电量低','Low'],critical:['电量严重不足','Critically low'],external:['外接电源','External power'],full_charge:['已充满','Fully charged']};
+  var currentBattery=status.online&&summary.bt_state==='connected'&&battery.conn_id!=null&&battery.conn_id===summary.conn_id;
+  var batteryPair=typeof battery.state==='string'&&Object.prototype.hasOwnProperty.call(batteryFallback,battery.state)?batteryFallback[battery.state]:null;
+  var batteryLabel=!status.online||summary.bt_state!=='connected'?btCopy('bt_battery_unknown','未知','Unknown'):
+    !battery.supported?btCopy('bt_battery_unsupported','不支持读取','Not supported'):
+    !currentBattery||!batteryPair?btCopy('bt_battery_unknown','未知','Unknown'):btCopy(batteryKeys[battery.state],batteryPair[0],batteryPair[1]);
+  btText('bt-battery',batteryLabel);
   var bitrate=link.encoder_bps||link.aac_negotiated_bps;
   btText('bt-codec-status',status.online?(summary.codec||link.codec||'-').toUpperCase()+(bitrate?' / '+Math.round(bitrate/1000)+' kbps':''):'-');
   btText('bt-link-status',(link.audio_mtu==null?'-':link.audio_mtu+' B')+' / '+(link.negotiated_sample_rate||'-')+' Hz');
@@ -194,10 +203,10 @@ function btRenderStatus(status){
     !settings.last_peer&&summary.bt_state!=='connected'?btCopy('bt_select_speaker','扫描并选择要连接的音箱。','Scan and select a speaker to connect.'):'';
   btEl('bt-notice').textContent=notice;btEl('bt-notice').hidden=!notice;
   document.querySelectorAll('[data-bt-online]').forEach(function(button){button.disabled=!status.enabled||!status.online||!status.ready;});
-  if(!settingsBusy){if(!btToggleDirty.auto_connect){btEl('bt-auto-connect').checked=!!settings.auto_connect;btMarkSaved(btEl('bt-auto-connect'));}if(!btToggleDirty.volume_sync){btEl('bt-volume-sync').checked=!!settings.volume_sync;btMarkSaved(btEl('bt-volume-sync'));}}
-  btEl('bt-auto-connect').disabled=!status.enabled||settingsBusy;btEl('bt-volume-sync').disabled=!status.enabled||settingsBusy;
+  if(!settingsBusy){[['auto_connect','bt-auto-connect'],['volume_sync','bt-volume-sync'],['keep_awake','bt-keep-awake']].forEach(function(item){if(!btToggleDirty[item[0]]){btEl(item[1]).checked=!!settings[item[0]];btMarkSaved(btEl(item[1]));}});}
+  ['bt-auto-connect','bt-volume-sync','bt-keep-awake'].forEach(function(id){btEl(id).disabled=!status.enabled||settingsBusy;});
   btEl('bt-save-codec').disabled=!status.enabled||settingsBusy;
-  ['bt-connection-save','bt-volume-sync-save','bt-codec','bt-aac-bitrate'].forEach(function(id){var control=btEl(id);if(control)control.disabled=!status.enabled||settingsBusy;});
+  ['bt-connection-save','bt-volume-sync-save','bt-keep-awake-save','bt-codec','bt-aac-bitrate'].forEach(function(id){var control=btEl(id);if(control)control.disabled=!status.enabled||settingsBusy;});
   if(!btSettingsDirty&&!settingsBusy){if(settings.codec)btEl('bt-codec').value=settings.codec;if(settings.aac_bitrate)btEl('bt-aac-bitrate').value=settings.aac_bitrate/1000;btMarkSaved(btEl('bt-codec'));}
   btRenderPair(status.online?status.pairing:null,status.boot);}
 var btDeviceCache={};
@@ -269,7 +278,7 @@ async function btPoll(){
   }catch(error){console.warn('Bluetooth status unavailable',error);btText('bt-notice',btCopy('bt_status_failed','无法读取蓝牙状态，正在重试…','Could not read Bluetooth status. Retrying…'));btEl('bt-notice').hidden=false;}
   finally{btPolling=false;if(btPollAgain){btPollAgain=false;btRequestPoll();}else btSchedulePoll();}}
 window.initAnyPlayCube=function(){
-  ['bt-auto-connect','bt-volume-sync','bt-connection-save','bt-volume-sync-save','bt-codec','bt-aac-bitrate','bt-save-codec'].forEach(function(id){var control=btEl(id);if(control)control.disabled=true;});
+  ['bt-auto-connect','bt-volume-sync','bt-keep-awake','bt-connection-save','bt-volume-sync-save','bt-keep-awake-save','bt-codec','bt-aac-bitrate','bt-save-codec'].forEach(function(id){var control=btEl(id);if(control)control.disabled=true;});
   document.querySelectorAll('[data-bt-online]').forEach(function(control){control.disabled=true;});
   document.addEventListener('visibilitychange',btRequestPoll);
   setInterval(btUpdateCountdown,250);

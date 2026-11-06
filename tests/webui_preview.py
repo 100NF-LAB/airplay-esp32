@@ -40,6 +40,7 @@ def main():
         "device_model_disp": display, "firmware_version": version,
         "airplay_version": upstream, "webui_schema": 3,
         "capabilities": {"bt_transmitter": anyplay, "audio_sync": anyplay, "name_follow": anyplay,
+                         "airplay_identity": anyplay or dsp, "button": anyplay,
                          "bp1048": dsp, "display": dsp, "volume_protection": dsp,
                          "datetime": anyplay or dsp, "night_mode": anyplay or dsp,
                          "software_eq": anyplay, "usb_host": usb_host},
@@ -47,13 +48,21 @@ def main():
     manifest = {"product_id": args.product, "product_version": version,
                 "upstream_version": upstream, "webui_schema": 3}
     bt_settings = {"codec": "sbc", "aac_bitrate": 256000, "volume_sync": True,
-                   "auto_connect": True, "last_peer": "AA:BB:CC:00:11:22"}
+                   "auto_connect": True, "keep_awake": False, "last_peer": "AA:BB:CC:00:11:22"}
+    airplay_models = {"homepod": "AudioAccessory1,1", "homepod_mini": "AudioAccessory5,1",
+                      "homepod_2": "AudioAccessory6,1", "apple_tv": "AppleTV14,1",
+                      "airport_express": "AirPort10,115", "mac_mini": "Macmini9,1",
+                      "imac": "iMac21,1", "macbook_pro": "MacBookPro18,1", "speaker": "ShairportSync"}
     default_hostname = args.product + "-0001"
     state = {"device_name": display + " Preview", "language": "zh",
              "configured_hostname": default_hostname, "active_hostname": default_hostname,
              "mdns_available": True, "hostname_conflict": False,
              "hostname_error": False, "wifi_ssid": "Preview WiFi", "manifest": {},
              "name_follow": False, "name_follow_error": False,
+             "airplay_icon": "homepod_mini", "airplay_error": False,
+             "button_error": False, "button": {"single_click":"mute_toggle", "double_click":"lights_toggle", "long_press":"bt_reconnect"},
+             "disconnected_warning": True, "battery_warning": True, "battery_warning_level": "warning",
+             "battery": {"conn_id": 1, "supported": True, "state": "normal", "updated_ms": "10000"},
              "speaker_connected": True, "speaker_name": "Kitchen Speaker",
              "timezone": None, "timezone_source": "unset", "time_trusted": True,
              "network_connected": True, "time_error": False, "night_error": False,
@@ -94,6 +103,26 @@ def main():
                 "synced": bool(speaker and state["device_name"] == speaker),
                 "advertised": True, "restart_required": False,
                 "sync_error": state["name_follow_error"]}
+
+    def airplay_status():
+        name_follow_status()
+        prefix = ""
+        battery = state["battery"]
+        if anyplay:
+            if not state["speaker_connected"] and state["disconnected_warning"]:
+                prefix = "⚠️ "
+            elif state["speaker_connected"] and state["battery_warning"] and battery["supported"]:
+                low = battery["state"] == "critical" or (battery["state"] == "warning" and state["battery_warning_level"] == "warning")
+                if low:
+                    prefix = "🪫 "
+        name = prefix + state["device_name"]
+        while len(name.encode("utf-8")) > 50:
+            name = name[:-1]
+        result = {"success": True, "icon": state["airplay_icon"], "model": airplay_models[state["airplay_icon"]],
+                  "name": name, "advertised": True}
+        if anyplay:
+            result.update({key: state[key] for key in ("disconnected_warning", "battery_warning", "battery_warning_level")})
+        return result
 
     def time_status():
         try:
@@ -143,7 +172,7 @@ def main():
             if (not anyplay and route.startswith(anyplay_only)) or (not dsp and route.startswith(dsp_only)):
                 self.send_body({"success": False, "error": "Unavailable on this product"}, status=404)
                 return True
-            if args.product == "generic" and route.startswith(("/api/system/time", "/api/device/night-mode")):
+            if args.product == "generic" and route.startswith(("/api/system/time", "/api/device/night-mode", "/api/device/airplay")):
                 self.send_body({"success": False}, status=404)
                 return True
             return False
@@ -199,6 +228,15 @@ def main():
             if route == "/api/device/name-follow":
                 self.send_body(name_follow_status())
                 return
+            if route == "/api/device/button":
+                self.send_body({"success": not state["button_error"], **state["button"]}, status=500 if state["button_error"] else 200)
+                return
+            if route == "/api/device/airplay":
+                if state["airplay_error"]:
+                    self.send_body({"success": False}, status=500)
+                    return
+                self.send_body(airplay_status())
+                return
             if route == "/api/system/restart":
                 state["active_hostname"] = state["configured_hostname"]
                 state["boot_hostname"] = state["configured_hostname"]
@@ -208,10 +246,11 @@ def main():
             if route == "/api/bt/status":
                 self.send_body({"enabled": True, "online": True, "ready": True, "boot": "preview",
                     "protocol": "A2DP-UART/1.2", "cache_age_ms": 25, "format_ok": True,
-                    "summary": {"bt_state": "connected", "stream_state": "running", "codec": "sbc",
+                    "summary": {"bt_state": "connected" if state["speaker_connected"] else "disconnected", "conn_id": 1, "stream_state": "running", "codec": "sbc",
                                 "peer": "AA:BB:CC:00:11:22"},
                     "link": {"audio_mtu": 869, "encoder_bps": 325000, "negotiated_sample_rate": 44100},
                     "settings": bt_settings, "target_volume": 64, "airplay_db": -15,
+                    "battery": state["battery"],
                     "volume": {"value": 64, "age_ms": 20}, "volume_mode": "physical",
                     "volume_reason": "speaker_absolute_volume",
                     "playback_progress": {"supported": True, "position_ms": 42000,
@@ -313,6 +352,28 @@ def main():
                     return
                 state["name_follow"] = values["enabled"]
                 self.send_body(name_follow_status())
+                return
+            if route == "/api/device/button":
+                valid = values and set(values) <= set(state["button"]) and all(value in ['none', 'mute_toggle', 'play_pause', 'next_track', 'prev_track', 'volume_up', 'volume_down', 'lights_toggle', 'bt_reconnect', 'bt_disconnect', 'keep_awake_toggle', 'restart'] for value in values.values())
+                if not valid or state["button_error"]:
+                    self.send_body({"success":False}, status=500 if state["button_error"] else 400)
+                    return
+                state["button"].update(values)
+                self.send_body({"success":True, **state["button"]})
+                return
+            if route == "/api/device/airplay":
+                allowed = {"icon"}
+                if anyplay:
+                    allowed.update(("disconnected_warning", "battery_warning", "battery_warning_level"))
+                if not values or not set(values) <= allowed or ("icon" in values and values["icon"] not in airplay_models) or any(key in values and not isinstance(values[key], bool) for key in ("disconnected_warning", "battery_warning")) or ("battery_warning_level" in values and values["battery_warning_level"] not in ("warning", "critical")):
+                    self.send_body({"success": False}, status=400)
+                    return
+                if state["airplay_error"]:
+                    self.send_body({"success": False}, status=500)
+                    return
+                for key, value in values.items():
+                    state["airplay_icon" if key == "icon" else key] = value
+                self.send_body(airplay_status())
                 return
             if route == "/api/device/hostname":
                 name = values.get("hostname")
