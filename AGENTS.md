@@ -103,6 +103,11 @@
   `airplay/name_follow`。启用后只采用当前已连接音箱的有效名称，后台保存到原
   `airplay/device_name` 并更新 AirPlay 服务名称；不改 `.local`、不重启、不重连音频。
   关闭后保留最后同步的名称并恢复手动编辑。策略与名称分别保存，不假设 NVS 多键原子提交。
+- 两产品可选择 AirPlay 图标，默认 HomePod mini，型号统一用于 mDNS 与两种 `/info`。
+  Cube 的断连 `⚠️ `、低电量 `🪫 ` 名称提醒默认开启，低电量默认包含 warning/critical，
+  可改为仅 critical；运行前缀不写回基础名称或主机名。防休眠默认关闭，开启后空闲持续传输零 PCM。
+  电池通过可选 `avrcp_battery` 读取五档状态，不提供百分比；旧发送端及不支持音箱不误报。
+  接口、存储、Unicode 和验收边界见 [AirPlay 身份与蓝牙状态提醒](docs/products/.agent/airplay-identity.md)。
 - UART 1.2 的可选 `avrcp_metadata` 能力允许传递标题、歌手、专辑（各最多 96 UTF-8 字节）；
   缺失字段保留，空字符串或 null 清空。旧发送端不接收这些扩展字段。无曲目信息时，发送端
   AVRCP 返回默认标题/歌手 AirPlay 和当前播放段计时，未知总时长保持未知；真实信息优先。

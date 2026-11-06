@@ -11,6 +11,7 @@
 | [架构、构建、升级与维护](maintenance.md) | 产品身份、主线与上游同步、WebUI/主机名及名称跟随接口、NVS、构建、打包、OTA 和实机验收模板 |
 | [WebUI 与文案规范](webui-standard.md) | 页面归属、响应式布局、主题、控件、反馈、中英文文案和界面验收 |
 | [日期时间、夜间模式与音频扩展](time-night-eq-usb.md) | SNTP/时区、限音与亮度策略、软件 EQ、USB Host 开关和接口、性能与硬件验收边界 |
+| [AirPlay 身份与蓝牙状态提醒](airplay-identity.md) | 图标型号、Unicode 名称、动态前缀、防休眠、AVRCP 电池状态及兼容与验证边界 |
 
 ## 产品专属资料
 
@@ -19,6 +20,7 @@
 | [ANYPLAY 蓝牙输出](../anyplay/.agent/bluetooth-output.md) | 双板接线、UART 协调、音量回退、HTTP API、名称跟随、元数据和排查；含迁移前参考内容 |
 | [Cube 主机与发送板硬件规划](../anyplay/.agent/hardware-plan.md) | 2026-10-25 规划快照；含两芯片引脚、PDM 选型、独立串口、量产与 OTA 边界，当前实现见五灯与声学校准记录 |
 | [Cube 五灯与声学校准](../anyplay/.agent/board-bringup-2026-11-04.md) | 2026-11-04 开发板实际接线、TX18/RX17、五颗状态灯、PDM 自动校准和验证边界 |
+| [Cube GPIO0 按键](../anyplay/.agent/button.md) | 手势时序、映射 NVS/API、动作队列、蓝牙重连与冲突处理、验证入口 |
 | [ANYPLAY 历史验证](../anyplay/.agent/bluetooth-validation.md) | 迁移前的烧录、播放、休眠诊断及证据边界，不代表当前 Cube 固件验收 |
 | [DSPBOX BP1048 串口协议](../dspbox/.agent/uart_protocol.md) | 原始协议资料；具体实现支持以当前后端源码为准 |
 | [DSPBOX 历史变更](../dspbox/.agent/CHANGELOG.md) | 源工程历史记录；当前产品版本从 `products/dspbox-pro/version.txt` 读取 |
