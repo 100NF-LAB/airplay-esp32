@@ -3,8 +3,8 @@
 [返回产品目录](../../README.md)
 
 ANYPLAY Cube 通过 Wi-Fi 接收 AirPlay 音频，再由独立发送板连接蓝牙音箱。
-**ESP32-S3 是主机，原始 ESP32 是蓝牙发送板**：S3 负责网络、WebUI、音频处理和播放控制，
-发送板接收 S3 的 I2S 音频并通过 A2DP 输出。Cube 不配显示屏。
+主机默认使用 ESP32-S3，也可使用下文的 ESP32-C5 开发方案。主机负责网络、WebUI、
+音频处理和播放控制，独立原始 ESP32 接收 I2S 音频并通过 A2DP 输出。Cube 不配显示屏。
 
 ## 功能与首次使用
 
@@ -191,6 +191,30 @@ S3 I2S0 接收 PDM 并转换为 PCM，I2S1 输出音频，GPIO11/13/12 接线不
 安全量产后的 OTA 需另行实现发送板应用升级，不能将上述 UART0 接线视为永久可用的 ROM 升级通道；
 详见 [Agent 硬件规划](../.agent/hardware-plan.md)。
 
+## ESP32-C5 主机开发接线
+
+使用 [ESP32-C5-WROOM-1-N16R8](https://www.espressif.com/sites/default/files/documentation/esp32-c5-wroom-1_wroom-1u_datasheet_en.pdf)
+自制底板，16 MB Flash、8 MB Quad PSRAM，3.3 V 电平，所有模块共地。
+表中方向相对 C5。GPIO 编号与模组焊盘序号不同，XIAO 的排针也有区别。
+
+| 功能 | C5 GPIO | 方向 | 对端 |
+|---|---|---|---|
+| I²S BCLK / WS / DOUT | 8 / 10 / 9 | 输出 | 原始 ESP32 GPIO26 / 25 / 34，44.1 kHz 16 位双声道，免接 MCLK |
+| UART1 TX / RX | 23 / 24 | 输出 / 输入 | 原始 ESP32 UART2 RX GPIO16 / TX GPIO17，115200/8N1 |
+| 发送板复位 / 下载 | 0 / 1 | 开漏输出 | 原始 ESP32 EN / GPIO0，外部上拉，启动释放 |
+| PDM CLK / DATA | 2 / 6 | 输出 / 输入 | LMD2718T271-OA5，电源与 L/R 选择同前 |
+| RGB | 7 | 输出 | 串联五颗 WS2812 DIN |
+| BOOT 按键 | 28 | 输入 | 接地按下，正常启动松开，沿用三种手势及恢复出厂操作 |
+| 辅助低电平 | 26 | 输出 | 启动后拉低，供电地使用 GND |
+| 主机 UART0 TX / RX | 11 / 12 | 输出 / 输入 | 调试器 RX / TX |
+| USB D− / D+ | 13 / 14 | 双向 | USB Serial/JTAG 下载及日志 |
+| 预留 LP UART TX / RX | 5 / 4 | 预留 | 原始 ESP32 UART0 RX GPIO3 / TX GPIO1，当前固件未启用代刷 |
+
+GPIO7、26 的外部电路在复位采样期间应保持高阻。保留 GPIO27、28 上拉，GPIO28 低、
+GPIO27 高时进入 USB/UART 下载模式。GPIO15 已接 PSRAM。GPIO0/1 已用于发送板控制，
+不接 32 kHz 晶振。C5 的 I²S0 独立发送音频和接收原始 PDM，麦克风由软件降采样。
+C5 的 USB 口用于调试与下载，音频输出使用蓝牙发送板。上板后需验证校准、满负载 EQ 和连续播放。
+
 ## 固件更新
 
 S3 主机使用 **`anyplay-cube`** 固件，不能与 DSPBOX Pro 或其他 ANYPLAY 型号互刷。
@@ -199,3 +223,7 @@ S3 主机使用 **`anyplay-cube`** 固件，不能与 DSPBOX Pro 或其他 ANYPL
 
 在仓库根目录运行 `python scripts/firmware.py`，按菜单选择 Cube、操作与实际端口。
 S3 主机使用 ESP-IDF 5.5.5；ESP32 发送板是独立工程，使用 ESP-IDF 6.1 和自己的固件。
+
+C5 主机使用 ESP-IDF 6.1 开发配置，运行
+`python scripts/firmware.py --product anyplay-cube --chip esp32c5 --action build --fresh`。
+应用及 SPIFFS 在 `build/products/anyplay-cube-esp32c5/`。升级请选择同型号、同芯片镜像。

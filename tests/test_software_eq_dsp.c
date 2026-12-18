@@ -11,7 +11,38 @@ static float random_unit(void) {
   return (float)(random_state >> 8) / 16777216;
 }
 
+/* Exercise the actual sample loop as well as the filter designer. */
+static void test_tone_response(void) {
+  static const unsigned tones[] = {20, 100, 1000, 10000, 20000};
+  software_eq_config_t config;
+  software_eq_design_t design;
+  software_eq_engine_t engine;
+  software_eq_default(&config);
+  config.preset = 0;
+  for (unsigned i = 0; i < sizeof(tones) / sizeof(*tones); ++i) {
+    unsigned rate = 44100;
+    unsigned hz = tones[i];
+    config.bands[0] = (software_eq_band_t){true, SOFTWARE_EQ_PEAK, hz, 1, -6};
+    assert(software_eq_design(&config, rate, &design));
+    software_eq_engine_init(&engine, &design);
+    double in_power = 0, out_power = 0;
+    for (unsigned frame = 0; frame < rate; ++frame) {
+      int16_t input = (int16_t)(20000 * sin(2 * EQ_PI * hz * frame / rate));
+      int16_t pcm[2] = {input, 0};
+      software_eq_engine_process(&engine, pcm, 1);
+      assert(pcm[1] == 0);
+      if (frame >= rate / 2) {
+        in_power += input * input;
+        out_power += pcm[0] * pcm[0];
+      }
+    }
+    double measured = 10 * log10(out_power / in_power);
+    assert(fabs(measured - software_eq_response(&design, hz, true)) < .05);
+  }
+}
+
 int main(void) {
+  test_tone_response();
   software_eq_config_t config;
   software_eq_design_t design;
   software_eq_engine_t engine;

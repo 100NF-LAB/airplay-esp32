@@ -1,9 +1,16 @@
 #include "software_eq_dsp.h"
 
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define EQ_PI 3.14159265358979323846
+#ifdef CONFIG_IDF_TARGET_ESP32C5
+#define EQ_COEFF_ONE (1 << 27)
+#define EQ_GAIN_ONE  (1 << 24)
+#else
+#define EQ_GAIN_ONE 1.f
+#endif
 
 void software_eq_default(software_eq_config_t *config) {
   memset(config, 0, sizeof(*config));
@@ -192,6 +199,26 @@ bool software_eq_design(const software_eq_config_t *config, uint32_t rate,
     double peak = section_peak(&design->coefficients[i]);
     if (!isfinite(peak) || peak < 1)
       return false;
+#ifdef CONFIG_IDF_TARGET_ESP32C5
+    // Distribute attenuation across sections so extreme multi-band settings
+    // cannot quantize the entire input to zero before the first filter.
+    const software_eq_coeff_t *c = &design->coefficients[i];
+    double scale = EQ_COEFF_ONE / peak;
+    // Bound the sum of five 32 x 32 products and the rounding residue
+    // within int64_t even if an intermediate section needs saturation.
+    if ((fabs(c->b0) + fabs(c->b1) + fabs(c->b2)) / peak + fabs(c->a1) +
+            fabs(c->a2) >
+        15)
+      return false;
+    design->fixed[i].b0 = (int32_t)llround(c->b0 * scale);
+    design->fixed[i].b1 = (int32_t)llround(c->b1 * scale);
+    design->fixed[i].b2 = (int32_t)llround(c->b2 * scale);
+    design->fixed[i].a1 = (int32_t)llround(c->a1 * EQ_COEFF_ONE);
+    design->fixed[i].a2 = (int32_t)llround(c->a2 * EQ_COEFF_ONE);
+    if (EQ_COEFF_ONE + design->fixed[i].a2 <= abs(design->fixed[i].a1) ||
+        design->fixed[i].a2 >= EQ_COEFF_ONE)
+      return false;
+#endif
     attenuation += 20 * log10(peak);
     design->enabled_mask |= (uint16_t)(1U << i);
   }
@@ -217,7 +244,7 @@ void software_eq_engine_init(software_eq_engine_t *engine,
                              const software_eq_design_t *design) {
   memset(engine, 0, sizeof(*engine));
   engine->current.design = *design;
-  engine->protection_gain = 1;
+  engine->protection_gain = EQ_GAIN_ONE;
 }
 
 void software_eq_engine_update(software_eq_engine_t *engine,
@@ -240,9 +267,69 @@ void software_eq_engine_reset(software_eq_engine_t *engine) {
   memset(engine->current.state, 0, sizeof(engine->current.state));
   memset(&engine->next, 0, sizeof(engine->next));
   engine->fade_frames = engine->fade_position = 0;
-  engine->protection_gain = 1;
+  engine->protection_gain = EQ_GAIN_ONE;
 }
 
+#ifdef CONFIG_IDF_TARGET_ESP32C5
+/* C5 has no FPU. Q28 audio leaves 3 guard bits; the transposed biquad
+ * keeps its delay states at full product precision. Carry the rounding
+ * residue forward to suppress DC limit cycles on low-frequency sections. */
+static int32_t chain_sample(software_eq_chain_t *chain, unsigned channel,
+                            int32_t x) {
+  for (unsigned i = 0; i < SOFTWARE_EQ_BANDS; ++i) {
+    if (!(chain->design.enabled_mask & (1U << i)))
+      continue;
+    const software_eq_fixed_coeff_t *c = &chain->design.fixed[i];
+    int64_t *s = chain->state[i][channel];
+    int64_t acc = (int64_t)c->b0 * x + s[0];
+    int64_t y = (acc + EQ_COEFF_ONE / 2) >> 27;
+    if (y > INT32_MAX || y < INT32_MIN) {
+      y = y > 0 ? INT32_MAX : INT32_MIN;
+      acc = y * EQ_COEFF_ONE;
+    }
+    s[0] = (int64_t)c->b1 * x - (int64_t)c->a1 * (int32_t)y + s[1] +
+           (acc - y * EQ_COEFF_ONE);
+    s[1] = (int64_t)c->b2 * x - (int64_t)c->a2 * (int32_t)y;
+    x = (int32_t)y;
+  }
+  return x;
+}
+
+static void process_frame(software_eq_engine_t *engine, int16_t *pcm) {
+  int32_t out[2];
+  int64_t peak = 0;
+  const int32_t limit = INT16_MAX * 8192;
+  for (unsigned ch = 0; ch < 2; ++ch) {
+    int32_t input = pcm[ch] * 8192;
+    int32_t value = chain_sample(&engine->current, ch, input);
+    if (engine->fade_frames) {
+      int32_t next = chain_sample(&engine->next, ch, input);
+      int64_t delta = (int64_t)next - value;
+      value = (int32_t)(value + delta * (engine->fade_position + 1) /
+                                    engine->fade_frames);
+    }
+    out[ch] = value;
+    int64_t magnitude = value < 0 ? -(int64_t)value : value;
+    if (magnitude > peak)
+      peak = magnitude;
+  }
+  int32_t target =
+      peak > limit ? (int64_t)limit * EQ_GAIN_ONE / peak : EQ_GAIN_ONE;
+  if (target < engine->protection_gain) {
+    engine->protection_gain = target;
+    ++engine->limited_frames;
+  } else if (target > engine->protection_gain) {
+    // Same 50 ms release as the float path, rounded up to reach unity.
+    int32_t duration = engine->current.design.sample_rate / 20;
+    engine->protection_gain +=
+        (target - engine->protection_gain + duration - 1) / duration;
+  }
+  for (unsigned ch = 0; ch < 2; ++ch) {
+    int64_t product = (int64_t)out[ch] * engine->protection_gain;
+    pcm[ch] = (int16_t)((product + (1LL << 36)) >> 37);
+  }
+}
+#else
 static float chain_sample(software_eq_chain_t *chain, unsigned channel,
                           float input) {
   float x = input * chain->design.scale;
@@ -262,14 +349,20 @@ static float chain_sample(software_eq_chain_t *chain, unsigned channel,
   }
   return x;
 }
+#endif
 
 void software_eq_engine_process(software_eq_engine_t *engine, int16_t *pcm,
                                 size_t frames) {
   if (engine->current.design.flat && !engine->fade_frames)
     return; /* Original mode is sample-for-sample transparent. */
+#ifndef CONFIG_IDF_TARGET_ESP32C5
   float release =
       1 - expf(-1.0f / (0.05f * engine->current.design.sample_rate));
+#endif
   for (size_t frame = 0; frame < frames; ++frame) {
+#ifdef CONFIG_IDF_TARGET_ESP32C5
+    process_frame(engine, pcm + 2 * frame);
+#else
     float out[2];
     for (unsigned ch = 0; ch < 2; ++ch) {
       float input = pcm[frame * 2 + ch] * (1.0f / 32768);
@@ -299,10 +392,11 @@ void software_eq_engine_process(software_eq_engine_t *engine, int16_t *pcm,
       value = fmaxf(-32768, fminf(32767, value));
       pcm[frame * 2 + ch] = (int16_t)lrintf(value);
     }
+#endif
     if (engine->fade_frames && ++engine->fade_position >= engine->fade_frames) {
       engine->current = engine->next;
       engine->fade_frames = engine->fade_position = 0;
-      engine->protection_gain = 1;
+      engine->protection_gain = EQ_GAIN_ONE;
     }
   }
 }

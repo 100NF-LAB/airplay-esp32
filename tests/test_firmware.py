@@ -125,11 +125,50 @@ class FirmwareFlowTests(unittest.TestCase):
     def test_changed_build_after_probe_cannot_write(self):
         metadata = {"product_version": "0.1.0", "source": {"commit": "a" * 40, "dirty": True}}
         with patch.object(firmware.product, "verified_flash_build", side_effect=[(metadata, []), ValueError("changed")]), \
-                patch.object(firmware, "invoke", return_value="Detected flash size: 16MB\n") as run, \
+                patch.object(firmware, "invoke", return_value="Chip is ESP32-S3\nDetected flash size: 16MB\n") as run, \
                 contextlib.redirect_stdout(io.StringIO()):
             with self.assertRaisesRegex(ValueError, "changed"):
                 firmware.run_action(self.args("flash"), self.chain)
         self.assertEqual(run.call_count, 1)
+
+    def test_c5_build_probe_write_and_reusable_command(self):
+        args = self.args("build-flash", "--chip", "esp32c5", "--fresh")
+        metadata = {"product_version": "0.1.0", "source": {"commit": "a" * 40, "dirty": False}}
+        segments = [(0x2000, Path("boot.bin")), (0x20000, Path("app.bin"))]
+        probe = "Chip type:          ESP32-C5 (revision v1.0)\nDetected flash size: 16MB\n"
+        with patch.object(firmware.product, "verified_flash_build", return_value=(metadata, segments)) as verify, \
+                patch.object(firmware, "invoke", side_effect=[None, probe, None]) as run, \
+                contextlib.redirect_stdout(io.StringIO()):
+            firmware.run_action(args, self.chain)
+        self.assertEqual(verify.call_count, 2)
+        verify.assert_called_with("anyplay-cube", chip="esp32c5")
+        for call in run.call_args_list:
+            command = call.args[0]
+            self.assertEqual(command[command.index("--chip") + 1], "esp32c5")
+        self.assertEqual(command[-4:], ["0x2000", segments[0][1], "0x20000", segments[1][1]])
+        self.assertIn("--chip esp32c5", firmware.reusable_command(args, self.chain))
+
+    def test_c5_rejects_wrong_chip_and_small_flash(self):
+        args = self.args("flash", "--chip", "esp32c5")
+        metadata = {"product_version": "0.1.0", "source": {"commit": "a" * 40, "dirty": False}}
+        for probe in ("Chip type: ESP32-S3\nDetected flash size: 16MB",
+                      "Chip type: ESP32-C5\nDetected flash size: 8MB"):
+            with self.subTest(probe=probe), patch.object(firmware.product, "verified_flash_build",
+                                                         return_value=(metadata, [])), \
+                    patch.object(firmware, "invoke", return_value=probe) as run, \
+                    contextlib.redirect_stdout(io.StringIO()), self.assertRaises(ValueError):
+                firmware.run_action(args, self.chain)
+            self.assertEqual(run.call_count, 1)
+
+    def test_c5_cannot_enter_manufacturing(self):
+        for arguments in (["--target", "pair"], ["--security-profile", "security-test"],
+                          ["--security-profile", "production"], ["--auto-detect"]):
+            with self.subTest(arguments=arguments), patch.object(firmware, "prepare_toolchain") as prepare, \
+                    contextlib.redirect_stderr(io.StringIO()):
+                result = firmware.main(["--product", "anyplay-cube", "--action", "build",
+                                        "--chip", "esp32c5", "--dry-run", *arguments])
+                self.assertEqual(result, 1)
+                prepare.assert_not_called()
 
     def test_explicit_wrong_idf_is_rejected(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -177,10 +216,12 @@ class FlashArtifactTests(unittest.TestCase):
             for name, kind, subtype, offset, size in rows))
         raw = bytearray(112)
         raw[0] = 0xE9
+        struct.pack_into("<H", raw, 12, 0x09)
         struct.pack_into("<I", raw, 32, 0xABCD5432)
         raw[48:53], raw[80:112] = b"0.1.0", b"anyplay-cube".ljust(32, b"\0")
         (self.build / "app.bin").write_bytes(raw)
-        for name in ("boot.bin", "ota.bin", "storage.bin"):
+        (self.build / "boot.bin").write_bytes(raw[:24])
+        for name in ("ota.bin", "storage.bin"):
             (self.build / name).write_bytes(b"image")
         self.flash = {"flash_settings": {"flash_mode": "dio", "flash_size": "16MB", "flash_freq": "80m"},
                       "flash_files": {"0x0": "boot.bin", "0x8000": "partitions.bin", "0x19000": "ota.bin",
@@ -202,6 +243,39 @@ class FlashArtifactTests(unittest.TestCase):
         metadata, segments = firmware.product.verified_flash_build("anyplay-cube")
         self.assertEqual(metadata["source"], self.snapshot)
         self.assertEqual([offset for offset, _ in segments], [0, 0x8000, 0x19000, 0x20000, 0x620000])
+
+    def test_c5_uses_separate_build_and_validates_both_chip_headers(self):
+        c5 = firmware.product.build_dir("anyplay-cube", chip="esp32c5")
+        self.assertEqual(c5, self.root / "build/products/anyplay-cube-esp32c5")
+        self.assertNotEqual(c5, self.build)
+        c5.mkdir()
+        for path in self.build.iterdir():
+            (c5 / path.name).write_bytes(path.read_bytes())
+        self.flash["flash_files"]["0x2000"] = self.flash["flash_files"].pop("0x0")
+        self.flash["extra_esptool_args"] = {"chip": "esp32c5"}
+        firmware.product.write_json(c5 / "flasher_args.json", self.flash)
+        for name in ("boot.bin", "app.bin"):
+            with self.assertRaisesRegex(ValueError, "esp32c5 image"):
+                firmware.product.flash_segments("anyplay-cube", chip="esp32c5")
+            image = bytearray((c5 / name).read_bytes())
+            struct.pack_into("<H", image, 12, 0x17)
+            (c5 / name).write_bytes(image)
+        (self.root / "version.txt").write_text("0.3.0")
+        lock = self.root / "config/dependencies.esp32c5.lock"
+        lock.parent.mkdir()
+        lock.write_text("C5 lock")
+        with patch.object(firmware.product, "idf_tool", return_value=Path("idf.py")), \
+                patch.object(firmware.product, "run") as build:
+            firmware.product.build("anyplay-cube", chip="esp32c5")
+            self.assertIn("IDF_TARGET=esp32c5", build.call_args.args[0])
+            self.assertIn("AIRPLAY_PRODUCT=anyplay-cube", build.call_args.args[0])
+        metadata, segments = firmware.product.verified_flash_build("anyplay-cube", chip="esp32c5")
+        self.assertEqual((metadata["chip"], metadata["idf_version"]), ("esp32c5", "6.1.0"))
+        self.assertEqual([addr for addr, _ in segments], [0x2000, 0x8000, 0x19000, 0x20000, 0x620000])
+        lock.write_text("other lock")
+        with self.assertRaisesRegex(ValueError, "configuration changed"):
+            firmware.product.verified_flash_build("anyplay-cube", chip="esp32c5")
+        self.assertEqual(firmware.product.verified_flash_build("anyplay-cube")[1][0][0], 0)
 
     def test_modified_image_or_config_is_rejected(self):
         for file in ("app.bin", "storage.bin", "boot.bin", "sdkconfig"):

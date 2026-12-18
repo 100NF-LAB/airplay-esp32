@@ -27,6 +27,10 @@ menu "Board Configuration"
             bool "Seeed XIAO ESP32-C5"
             depends on IDF_TARGET_ESP32C5
 
+        config BOARD_ESP32C5_WROOM
+            bool "ESP32-C5-WROOM-1 product carrier"
+            depends on IDF_TARGET_ESP32C5
+
         config BOARD_ESP32_GENERIC
             bool "ESP32 Board with >4M PSRAM"
             depends on IDF_TARGET_ESP32
@@ -155,6 +159,8 @@ menu "Board Configuration"
         default "squeezeamp" if BOARD_SQUEEZEAMP_4M
         default "esp32s2-generic" if BOARD_ESP32S2_GENERIC
         default "esp32s3-generic" if BOARD_ESP32S3_GENERIC
+        # Same GPIO-matrix and optional OLED bus setup, with C5-specific pins.
+        default "esp32s3-generic" if BOARD_ESP32C5_WROOM
         default "esp32c5-xiao" if BOARD_ESP32C5_XIAO
         default "esp32-generic" if BOARD_ESP32_GENERIC
         default "esparagus-audio-brick" if BOARD_ESPARAGUS_AUDIO_BRICK

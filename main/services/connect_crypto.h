@@ -1,8 +1,17 @@
 #pragma once
 #include "cJSON.h"
 #include "esp_err.h"
+#include "sdkconfig.h"
 #include <stddef.h>
 #include <stdint.h>
+
+#if defined(CONFIG_IDF_TARGET_ESP32C5)
+#define CONNECT_CONTROLLER_ROLE "c5"
+#elif defined(CONFIG_IDF_TARGET_ESP32S3)
+#define CONNECT_CONTROLLER_ROLE "s3"
+#else
+#error "Unsupported Connect controller"
+#endif
 
 /* Identity lives outside resettable settings; never expose private members. */
 esp_err_t connect_identity_init(void);

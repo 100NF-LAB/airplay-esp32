@@ -1,10 +1,39 @@
 #include "calibration_math.h"
 #include <math.h>
 #include <stdlib.h>
+#include <string.h>
 #ifdef ESP_PLATFORM
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #endif
+
+/* Count density per word, then filter at 64 kHz before decimating by four.
+ * Popcount is independent of the order of the bits in an I2S DMA word. */
+static int8_t pdm_density(uint16_t bits) {
+  bits -= (bits >> 1) & 0x5555;
+  bits = (bits & 0x3333) + ((bits >> 2) & 0x3333);
+  bits = (bits + (bits >> 4)) & 0x0f0f;
+  return (int8_t)((bits & 0xff) + (bits >> 8) - 8);
+}
+
+void cube_pdm_to_pcm(cube_pdm_filter_t *filter, const uint16_t *raw,
+                     int16_t *stereo, size_t frames) {
+  /* Three cascaded four-word moving averages. The symmetric FIR has gain
+   * 64 and carries six words across DMA reads. Either L/R strap can be used. */
+  for (size_t i = 0; i < frames; ++i) {
+    for (unsigned ch = 0; ch < 2; ++ch) {
+      int8_t *d = filter->density[ch];
+      memmove(d, d + 4, 6);
+      for (unsigned j = 0; j < CUBE_PDM_WORDS_PER_SAMPLE; ++j)
+        d[6 + j] = pdm_density(raw[2 * j + ch]);
+      int value = d[0] + d[9] + 3 * (d[1] + d[8]) + 6 * (d[2] + d[7]) +
+                  10 * (d[3] + d[6]) + 12 * (d[4] + d[5]);
+      value *= 64;
+      stereo[2 * i + ch] = value > INT16_MAX ? INT16_MAX : (int16_t)value;
+    }
+    raw += 2 * CUBE_PDM_WORDS_PER_SAMPLE;
+  }
+}
 
 float cube_probe(float t, bool quadrature) {
   if (t < 0 || t >= CUBE_PROBE_SECONDS)
@@ -15,21 +44,25 @@ float cube_probe(float t, bool quadrature) {
 }
 
 static float score(const int16_t *pcm, size_t at, unsigned channel,
-                   const float *ref, const float *quad, float ref_energy) {
-  float sum = 0, energy = 0, a = 0, b = 0;
+                   const int16_t *ref, const int16_t *quad, float ref_energy) {
+  /* The search scores millions of samples. Keep the inner loop integer on
+   * cores without an FPU. Each individual product fits in 32 bits. */
+  int32_t sum = 0;
+  int64_t squares = 0, in_phase = 0, quadrature = 0;
   unsigned clipped = 0;
   for (unsigned i = 0; i < CUBE_PROBE_SAMPLES; ++i) {
-    float v = pcm[(at + i) * 2 + channel];
+    int32_t v = pcm[(at + i) * 2 + channel];
     sum += v;
-    energy += v * v;
-    a += v * ref[i];
-    b += v * quad[i];
-    if (fabsf(v) >= 32760)
+    squares += v * v;
+    in_phase += v * ref[i];
+    quadrature += v * quad[i];
+    if (v >= 32760 || v <= -32760)
       ++clipped;
   }
-  energy -= sum * sum / CUBE_PROBE_SAMPLES;
+  float energy = (float)(squares - (int64_t)sum * sum / CUBE_PROBE_SAMPLES);
   if (energy < CUBE_PROBE_SAMPLES * 400.f || clipped > 10)
     return 0;
+  float a = (float)in_phase, b = (float)quadrature;
   return sqrtf((a * a + b * b) / (energy * ref_energy));
 }
 
@@ -38,13 +71,14 @@ bool cube_probe_find(const int16_t *pcm, size_t frames, size_t first,
   if (!pcm || frames < CUBE_PROBE_SAMPLES || first > last ||
       last > frames - CUBE_PROBE_SAMPLES)
     return false;
-  float *ref = malloc(CUBE_PROBE_SAMPLES * 2 * sizeof(float));
+  int16_t *ref = malloc(CUBE_PROBE_SAMPLES * 2 * sizeof(int16_t));
   if (!ref)
     return false;
-  float *quad = ref + CUBE_PROBE_SAMPLES, energy = 0;
+  int16_t *quad = ref + CUBE_PROBE_SAMPLES;
+  int64_t energy = 0;
   for (unsigned i = 0; i < CUBE_PROBE_SAMPLES; ++i) {
-    ref[i] = cube_probe((float)i / CUBE_MIC_RATE, false);
-    quad[i] = cube_probe((float)i / CUBE_MIC_RATE, true);
+    ref[i] = (int16_t)(32767.f * cube_probe((float)i / CUBE_MIC_RATE, false));
+    quad[i] = (int16_t)(32767.f * cube_probe((float)i / CUBE_MIC_RATE, true));
     energy += ref[i] * ref[i];
   }
   float best = 0, second = 0;

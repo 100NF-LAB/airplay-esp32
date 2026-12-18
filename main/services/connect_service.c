@@ -11,7 +11,10 @@
 #include "esp_crt_bundle.h"
 #include "esp_efuse.h"
 #include "esp_efuse_table.h"
+#include "esp_idf_version.h"
+#if ESP_IDF_VERSION_MAJOR < 6
 #include "esp_flash_encrypt.h"
+#endif
 #include "esp_http_client.h"
 #include "esp_log.h"
 #include "esp_ota_ops.h"
@@ -180,7 +183,8 @@ static bool apply_lease(const char *token) {
   int64_t serial = connect_json_int(j, "serial");
   bool matches = j && !strcmp(connect_json_string(j, "type"), "lease") &&
       !strcmp(connect_json_string(j, "pair_id"), connect_identity("pair_id")) &&
-      !strcmp(connect_json_string(j, "s3_id"), connect_identity("device_id")) &&
+      !strcmp(connect_json_string(j, CONNECT_CONTROLLER_ROLE "_id"),
+              connect_identity("device_id")) &&
       !strcmp(connect_json_string(j, "wroom_id"), connect_identity("peer_id")) &&
       serial >= lease_serial;
   if (matches && !strcmp(connect_json_string(j, "status"), "revoked")) {
@@ -381,11 +385,24 @@ static void install_release(const cJSON *args) {
   }
   xSemaphoreGive(lock);
   if (!selected) { note("Update is no longer offered; check again"); return; }
-  bool has_wroom = false, has_s3 = false;
+  bool has_wroom = false, has_controller = false;
   cJSON *artifact;
   cJSON_ArrayForEach(artifact, cJSON_GetObjectItemCaseSensitive(selected, "artifacts")) {
     const char *target = connect_json_string(artifact, "target");
-    has_wroom |= !strcmp(target, "wroom"); has_s3 |= !strcmp(target, "s3");
+    if (!strcmp(target, "wroom")) {
+      has_wroom = true;
+    } else if (!strcmp(target, CONNECT_CONTROLLER_ROLE)) {
+      has_controller = true;
+    } else {
+      note("Update targets a different controller");
+      cJSON_Delete(selected);
+      return;
+    }
+  }
+  if (!has_controller && !has_wroom) {
+    note("Update has no compatible artifacts");
+    cJSON_Delete(selected);
+    return;
   }
   bt_uart_set_maintenance(true); bt_uart_set_output_enabled(false);
   bool ok = !has_wroom || install_artifact(id, "wroom");
@@ -397,11 +414,11 @@ static void install_release(const cJSON *args) {
     if (ok && trusted_time) { restore_peer_time(hello); if (lease) send_token("cloud.authorize", lease); }
     cJSON_Delete(hello);
   }
-  if (ok && has_s3) ok = install_artifact(id, "s3");
+  if (ok && has_controller) ok = install_artifact(id, CONNECT_CONTROLLER_ROLE);
   bt_uart_set_maintenance(false); bt_uart_set_output_enabled(true);
   note(ok ? "Update complete" : "Update failed; installed application retained");
   cJSON_Delete(selected);
-  if (ok && has_s3) { vTaskDelay(pdMS_TO_TICKS(1000)); esp_restart(); }
+  if (ok && has_controller) { vTaskDelay(pdMS_TO_TICKS(1000)); esp_restart(); }
 }
 static void cloud_worker(void *unused) {
   (void)unused;
@@ -467,11 +484,16 @@ static cJSON *factory_status(const char *nonce) {
   cJSON_AddStringToObject(j, "nonce", nonce);
   cJSON_AddStringToObject(j, "device_id", connect_identity("device_id"));
   cJSON_AddStringToObject(j, "mac", connect_identity("mac"));
-  cJSON_AddStringToObject(j, "role", "s3");
+  cJSON_AddStringToObject(j, "role", CONNECT_CONTROLLER_ROLE);
+  cJSON_AddStringToObject(j, "chip", CONFIG_IDF_TARGET);
   cJSON_AddStringToObject(j, "pair_id", connect_identity("pair_id"));
   cJSON_AddStringToObject(j, "profile", profile());
   cJSON_AddBoolToObject(j, "secure_boot", esp_secure_boot_enabled());
+#if ESP_IDF_VERSION_MAJOR >= 6
+  cJSON_AddBoolToObject(j, "flash_encryption", esp_efuse_is_flash_encryption_enabled());
+#else
   cJSON_AddBoolToObject(j, "flash_encryption", esp_flash_encryption_enabled());
+#endif
   cJSON_AddBoolToObject(j, "download_disabled", esp_efuse_read_field_bit(ESP_EFUSE_DIS_DOWNLOAD_MODE));
   cJSON_AddBoolToObject(j, "jtag_disabled", esp_efuse_read_field_bit(ESP_EFUSE_DIS_PAD_JTAG) &&
                        esp_efuse_read_field_bit(ESP_EFUSE_DIS_USB_JTAG));

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Reproducible product builds and offline release packages (Python 3.10+).
 
-Run from an exported ESP-IDF 5.5.5 environment. No command flashes or publishes.
+Use ESP-IDF 5.5.5 for S3 or 6.1 for C5. No command flashes or publishes.
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ import struct
 import subprocess
 import sys
 from datetime import datetime, timezone
+from typing import NamedTuple
 
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -26,6 +27,19 @@ ROOT = Path(__file__).resolve().parents[1]
 PRODUCTS = {"anyplay-cube": "ANYPLAY Cube", "dspbox-pro": "DSPBOX Pro"}
 IDF_VERSION = "5.5.5"
 PROTOCOL = "A2DP-UART/1.2"
+
+
+class Chip(NamedTuple):
+    idf_version: str
+    image_id: int
+    bootloader_offset: int
+    lock: str
+
+
+CHIPS = {
+    "esp32s3": Chip(IDF_VERSION, 0x09, 0, "dependencies.lock"),
+    "esp32c5": Chip("6.1.0", 0x17, 0x2000, "config/dependencies.esp32c5.lock"),
+}
 
 
 def run(args, *, cwd=ROOT, capture=False):
@@ -51,8 +65,11 @@ def product_version(product):
     return version
 
 
-def build_dir(product, profile="development"):
-    base = ROOT / "build" / "products" / product
+def build_dir(product, profile="development", chip="esp32s3"):
+    if chip not in CHIPS or (chip == "esp32c5" and profile != "development"):
+        raise ValueError("Unsupported chip/security profile; C5 supports development only")
+    name = product if chip == "esp32s3" else f"{product}-{chip}"
+    base = ROOT / "build" / "products" / name
     return base if profile == "development" else base / profile
 
 
@@ -65,14 +82,21 @@ def remove_generated(path, parent):
         shutil.rmtree(path)
 
 
-def idf_tool():
+def check_idf_version(version, chip):
+    expected = CHIPS[chip].idf_version
+    # idf.py reports an exact .0 release without its patch number.
+    match = re.fullmatch(r"ESP-IDF v?(\d+\.\d+)(\.\d+)?", version)
+    if not match or match[1] + (match[2] or ".0") != expected:
+        raise ValueError(f"Expected ESP-IDF {expected} for {chip}; got {version}")
+
+
+def idf_tool(chip="esp32s3"):
     idf_path = os.environ.get("IDF_PATH")
     if not idf_path:
-        raise ValueError("Export ESP-IDF 5.5.5 first (IDF_PATH is not set)")
+        raise ValueError(f"Export ESP-IDF {CHIPS[chip].idf_version} first (IDF_PATH is not set)")
     idf_py = Path(idf_path) / "tools" / "idf.py"
     version = run([sys.executable, idf_py, "--version"], capture=True).strip()
-    if not re.fullmatch(r"ESP-IDF v?5\.5\.5", version):
-        raise ValueError(f"Expected ESP-IDF {IDF_VERSION}; got {version}")
+    check_idf_version(version, chip)
     return idf_py
 
 
@@ -132,7 +156,12 @@ def stage_assets(product, destination):
     })
 
 
-def build(product, fresh=False, profile="development", signing_key=None, flash_encryption=None, secure_boot=None):
+def build(product, fresh=False, profile="development", signing_key=None, flash_encryption=None,
+          secure_boot=None, chip="esp32s3"):
+    directory = build_dir(product, profile, chip)
+    target = CHIPS[chip]
+    if chip == "esp32c5" and (signing_key or flash_encryption or secure_boot):
+        raise ValueError("C5 development builds do not accept manufacturing options")
     if profile not in production.PROFILES or (product != "anyplay-cube" and profile != "development"):
         raise ValueError("Unsupported product/security profile")
     if profile == "development" and (flash_encryption not in (None, "off") or secure_boot not in (None, "off")):
@@ -147,8 +176,7 @@ def build(product, fresh=False, profile="development", signing_key=None, flash_e
             raise ValueError("Secure Boot V2 signing key must be RSA-3072")
         if Path(signing_key).resolve().is_relative_to(ROOT):
             raise ValueError("Keep signing private keys outside the repository")
-    idf_py = idf_tool()
-    directory = build_dir(product, profile)
+    idf_py = idf_tool(chip)
     if fresh:
         remove_generated(directory, ROOT / "build" / "products")
     directory.mkdir(parents=True, exist_ok=True)
@@ -156,7 +184,7 @@ def build(product, fresh=False, profile="development", signing_key=None, flash_e
     (directory / "product-build.json").unlink(missing_ok=True)
     before = source_snapshot()
     command = [sys.executable, idf_py, "-B", directory, "-D", f"AIRPLAY_PRODUCT={product}",
-               "-D", "IDF_TARGET=esp32s3", "-D", f"SDKCONFIG={directory / 'sdkconfig'}",
+               "-D", f"IDF_TARGET={chip}", "-D", f"SDKCONFIG={directory / 'sdkconfig'}",
                "-D", f"ANYPLAY_SECURITY_PROFILE={profile}"]
     command += ["-D", f"ANYPLAY_FLASH_ENCRYPTION={flash_encryption or 'default'}",
                 "-D", f"ANYPLAY_SECURE_BOOT={secure_boot or 'default'}"]
@@ -173,16 +201,16 @@ def build(product, fresh=False, profile="development", signing_key=None, flash_e
         raise ValueError("Reused sdkconfig disagrees with --secure-boot; rebuild --fresh")
     if security["flash_encryption"] != expected_fe:
         raise ValueError("Reused sdkconfig disagrees with --flash-encryption; rebuild --fresh")
-    segments = flash_segments(product, profile)
+    segments = flash_segments(product, profile, chip)
     write_json(directory / "product-build.json", {
         "product_id": product, "product_version": product_version(product),
         "security_profile": profile, "security": security,
         "webui_schema": 3,
         "upstream_version": (ROOT / "version.txt").read_text().strip(),
-        "idf_version": IDF_VERSION, "source": after,
+        "chip": chip, "idf_version": target.idf_version, "source": after,
         "fresh_defaults": fresh,
         "sdkconfig_sha256": sha256(directory / "sdkconfig"),
-        "dependencies_lock_sha256": sha256(ROOT / "dependencies.lock"),
+        "dependencies_lock_sha256": sha256(ROOT / target.lock),
         "flasher_args_sha256": sha256(directory / "flasher_args.json"),
         "flash_artifacts": [{"address": hex(address), "file": path.relative_to(directory).as_posix(),
                              "bytes": path.stat().st_size, "sha256": sha256(path)}
@@ -275,10 +303,21 @@ def copy_transmitter(manifest_path, destination):
     return {"manifest_sha256": sha256(manifest_path), "version": manifest["version"], "source": source}
 
 
-def flash_segments(product, profile="development"):
+def verify_image_chip(path, chip):
+    # esp_image_header_t precedes both bootloader and application segments.
+    with Path(path).open("rb") as image:
+        header = image.read(24)
+    if len(header) != 24 or header[0] != 0xE9 or struct.unpack_from("<H", header, 12)[0] != CHIPS[chip].image_id:
+        raise ValueError(f"Expected a {chip} image header: {path}")
+
+
+def flash_segments(product, profile="development", chip="esp32s3"):
     """Validate the model, partition map and every segment before any flash."""
-    directory = build_dir(product, profile)
+    directory = build_dir(product, profile, chip)
+    target = CHIPS[chip]
     flash = json.loads((directory / "flasher_args.json").read_text(encoding="utf-8"))
+    if flash.get("extra_esptool_args", {}).get("chip", chip) != chip:
+        raise ValueError("Flasher chip differs from the selected target")
     if flash.get("flash_settings") != {"flash_mode": "dio", "flash_size": "16MB", "flash_freq": "80m"}:
         raise ValueError("Unexpected product flash settings")
     segments = []
@@ -289,35 +328,39 @@ def flash_segments(product, profile="development"):
         segments.append((int(address, 0), path))
     validate_flash_segments(segments)
     by_offset = dict(segments)
-    if set(by_offset) != {0, 0x8000, 0x19000, 0x20000, 0x620000}:
+    boot = target.bootloader_offset
+    if set(by_offset) != {boot, 0x8000, 0x19000, 0x20000, 0x620000}:
         raise ValueError(f"Unexpected product flash layout: {[hex(x) for x in by_offset]}")
-    limits = {0: 0x8000, 0x8000: 0x1000, 0x19000: 0x2000, 0x20000: 0x300000, 0x620000: 0x1E0000}
+    limits = {boot: 0x8000 - boot, 0x8000: 0x1000, 0x19000: 0x2000, 0x20000: 0x300000, 0x620000: 0x1E0000}
     if any(path.stat().st_size > limits[address] for address, path in segments):
         raise ValueError("An artifact exceeds its reserved flash region")
     validate_partition_table(by_offset[0x8000], profile)
+    verify_image_chip(by_offset[boot], chip)
+    verify_image_chip(by_offset[0x20000], chip)
     if app_identity(by_offset[0x20000]) != (product, product_version(product)):
         raise ValueError("Application descriptor does not match package product/version")
     return sorted(segments)
 
 
-def verified_flash_build(product, profile="development"):
+def verified_flash_build(product, profile="development", chip="esp32s3"):
     """Require a successful current build and immutable paired flash artifacts."""
-    directory = build_dir(product, profile)
+    directory = build_dir(product, profile, chip)
+    target = CHIPS[chip]
     metadata = json.loads((directory / "product-build.json").read_text(encoding="utf-8"))
     if (metadata["product_id"] != product or metadata["product_version"] != product_version(product)
-            or metadata["idf_version"] != IDF_VERSION):
+            or metadata.get("chip", "esp32s3") != chip or metadata["idf_version"] != target.idf_version):
         raise ValueError("Build identity/toolchain changed; rebuild before flashing")
     if metadata.get("security_profile", "development") != profile:
         raise ValueError("Build security profile mismatch; rebuild")
     production.validate_profile(profile, (directory / "sdkconfig").read_text(encoding="utf-8"))
     if (metadata["source"] != source_snapshot()
             or metadata["sdkconfig_sha256"] != sha256(directory / "sdkconfig")
-            or metadata["dependencies_lock_sha256"] != sha256(ROOT / "dependencies.lock")):
+            or metadata["dependencies_lock_sha256"] != sha256(ROOT / target.lock)):
         raise ValueError("Sources or configuration changed; rebuild before flashing")
     if (not metadata.get("flash_artifacts")
             or metadata.get("flasher_args_sha256") != sha256(directory / "flasher_args.json")):
         raise ValueError("Build lacks matching flash hashes; rebuild with the current script")
-    segments = flash_segments(product, profile)
+    segments = flash_segments(product, profile, chip)
     artifacts = [{"address": hex(address), "file": path.relative_to(directory).as_posix(),
                   "bytes": path.stat().st_size, "sha256": sha256(path)} for address, path in segments]
     if metadata["flash_artifacts"] != artifacts:
@@ -438,6 +481,8 @@ def main():
         child.add_argument("product", choices=PRODUCTS)
         if command != "stage-assets":
             child.add_argument("--profile", choices=production.PROFILES, default="development")
+        if command in ("build", "clean"):
+            child.add_argument("--chip", choices=CHIPS, default="esp32s3")
         if command == "build":
             child.add_argument("--fresh", action="store_true", help="recreate sdkconfig and the product build directory")
             child.add_argument("--signing-key", type=Path, help="external RSA-3072 private key; never packaged")
@@ -450,9 +495,9 @@ def main():
     args = parser.parse_args()
     try:
         if args.command == "build":
-            build(args.product, args.fresh, args.profile, args.signing_key, args.flash_encryption, args.secure_boot)
+            build(args.product, args.fresh, args.profile, args.signing_key, args.flash_encryption, args.secure_boot, args.chip)
         elif args.command == "clean":
-            remove_generated(build_dir(args.product, args.profile), ROOT / "build" / "products")
+            remove_generated(build_dir(args.product, args.profile, args.chip), ROOT / "build" / "products")
         elif args.command == "package":
             package(args.product, args.transmitter_manifest, args.profile)
         elif args.command == "manifest":

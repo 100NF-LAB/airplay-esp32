@@ -1,6 +1,8 @@
 #pragma once
 #include <stdint.h>
-#define GPIO_NUM_0 0
+#ifndef CONFIG_CUBE_BUTTON_GPIO
+#define CONFIG_CUBE_BUTTON_GPIO 0
+#endif
 #define GPIO_MODE_INPUT 1
 #define GPIO_PULLUP_ENABLE 1
 #define GPIO_PULLDOWN_DISABLE 0

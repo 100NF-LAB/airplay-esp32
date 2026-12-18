@@ -22,6 +22,20 @@
 #include <string.h>
 
 #define CAPTURE_FRAMES (CUBE_MIC_RATE * 5)
+#ifdef CONFIG_IDF_TARGET_ESP32C5
+// A raw stereo DMA frame contains two 16-bit words. Four DMA frames
+// represent one stereo PCM frame. Keep the raw buffer local to this task.
+#define MIC_DMA_FRAMES 320
+#define MIC_PCM_FRAMES (MIC_DMA_FRAMES / CUBE_PDM_WORDS_PER_SAMPLE)
+#define PROBE_FRAMES   ((CONFIG_OUTPUT_SAMPLE_RATE_HZ * 64 + 999) / 1000)
+static const int16_t *probe_pcm;
+#else
+#define MIC_DMA_FRAMES 160
+#define MIC_PCM_FRAMES MIC_DMA_FRAMES
+#define PROBE_FRAMES   0
+#endif
+#define MIC_BLOCK_US (MIC_PCM_FRAMES * 1000000LL / CUBE_MIC_RATE)
+_Static_assert(CAPTURE_FRAMES % MIC_PCM_FRAMES == 0, "whole capture blocks");
 static const char *TAG = "cube_calibration";
 static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 static bool active, cancelled, client_connected, output_ready, emitting;
@@ -102,6 +116,17 @@ bool cube_calibration_fill(int16_t *pcm, size_t frames, uint32_t rate,
   unsigned start = tone_frame;
   if (tone && !tone_frame)
     mark_pending = true;
+#ifdef CONFIG_IDF_TARGET_ESP32C5
+  // Copy the mono block while the task owns its storage. Expand it in-place
+  // after releasing the lock, even if the measurement is cancelled meanwhile.
+  size_t count = 0;
+  if (tone && start < PROBE_FRAMES) {
+    count = PROBE_FRAMES - start;
+    if (count > frames)
+      count = frames;
+    memcpy(pcm, probe_pcm + start, count * sizeof(*pcm));
+  }
+#endif
   if (tone) {
     tone_frame += frames;
     if (tone_frame >= (unsigned)(rate * CUBE_PROBE_SECONDS)) {
@@ -111,12 +136,19 @@ bool cube_calibration_fill(int16_t *pcm, size_t frames, uint32_t rate,
     }
   }
   portEXIT_CRITICAL(&lock);
+#ifdef CONFIG_IDF_TARGET_ESP32C5
+  for (size_t i = frames; i-- > 0;) {
+    int16_t sample = i < count ? pcm[i] : 0;
+    pcm[i * 2] = pcm[i * 2 + 1] = sample;
+  }
+#else
   for (size_t i = 0; i < frames; ++i) {
     int16_t sample =
         tone ? (int16_t)(4096.f * cube_probe((float)(start + i) / rate, false))
              : 0;
     pcm[i * 2] = pcm[i * 2 + 1] = sample;
   }
+#endif
   return true;
 }
 
@@ -193,8 +225,9 @@ static void calibration_task(void *unused) {
   /* Allow speaker DSP and buffers to settle before the three measurements. */
   for (unsigned i = 0; i < 20 && !is_cancelled(); ++i)
     vTaskDelay(pdMS_TO_TICKS(100));
-  recording = heap_caps_calloc(CAPTURE_FRAMES * 2, sizeof(int16_t),
-                               MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  recording =
+      heap_caps_calloc(CAPTURE_FRAMES * 2 + PROBE_FRAMES, sizeof(int16_t),
+                       MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   if (!recording) {
     failure = "NO_MEMORY";
     goto cleanup;
@@ -202,12 +235,31 @@ static void calibration_task(void *unused) {
   i2s_chan_config_t channel =
       I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
   channel.dma_desc_num = 8;
-  channel.dma_frame_num = 160;
+  channel.dma_frame_num = MIC_DMA_FRAMES;
+#ifdef CONFIG_IDF_TARGET_ESP32C5
+  // Precompute the probe outside the playback task on the single-core C5.
+  int16_t *probe = recording + CAPTURE_FRAMES * 2;
+  for (size_t i = 0; i < PROBE_FRAMES; ++i) {
+    float t = (float)i / CONFIG_OUTPUT_SAMPLE_RATE_HZ;
+    probe[i] = (int16_t)(4096.f * cube_probe(t, false));
+  }
+  uint16_t raw[MIC_DMA_FRAMES * 2];
+  cube_pdm_filter_t filter = {0};
+#endif
   i2s_pdm_rx_config_t pdm = {
+#ifdef CONFIG_IDF_TARGET_ESP32C5
+      // I2S0 STD TX owns BCLK/WS. RX has a separate PDM clock and no
+      // hardware decimator. There is no external MCLK on this board.
+      .clk_cfg = I2S_PDM_RX_CLK_DEFAULT_CONFIG(CUBE_PDM_RATE),
+      .slot_cfg = I2S_PDM_RX_SLOT_RAW_FMT_DEFAULT_CONFIG(
+          I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO),
+#else
       .clk_cfg = I2S_PDM_RX_CLK_DEFAULT_CONFIG(CUBE_MIC_RATE),
       .slot_cfg = I2S_PDM_RX_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT,
                                                  I2S_SLOT_MODE_STEREO),
-      .gpio_cfg = {.clk = 4, .din = 6},
+#endif
+      .gpio_cfg = {.clk = CONFIG_CUBE_PDM_CLK_GPIO,
+                   .din = CONFIG_CUBE_PDM_DATA_GPIO},
   };
   esp_err_t err = i2s_new_channel(&channel, NULL, &rx);
   if (err == ESP_OK)
@@ -227,28 +279,39 @@ static void calibration_task(void *unused) {
   cube_indicators_set_mic_active(true);
   set_phase("measuring");
   portENTER_CRITICAL(&lock);
+#ifdef CONFIG_IDF_TARGET_ESP32C5
+  probe_pcm = probe;
+#endif
   emitting = true;
   next_tone = esp_timer_get_time() + 300000;
   portEXIT_CRITICAL(&lock);
-  size_t received = 0;
   deadline = esp_timer_get_time() + 7000000;
-  while (received < CAPTURE_FRAMES * 4 && !is_cancelled()) {
+  for (size_t frame = 0; frame < CAPTURE_FRAMES && !is_cancelled();
+       frame += MIC_PCM_FRAMES) {
+    int16_t *pcm = recording + frame * 2;
+#ifdef CONFIG_IDF_TARGET_ESP32C5
+    void *destination = raw;
+#else
+    void *destination = pcm;
+#endif
     size_t bytes = 0;
-    size_t remaining = CAPTURE_FRAMES * 4 - received;
-    err = i2s_channel_read(rx, (uint8_t *)recording + received,
-                           remaining > 640 ? 640 : remaining, &bytes, 200);
-    if (err != ESP_OK || !bytes || esp_timer_get_time() > deadline) {
+    const size_t block_bytes = MIC_DMA_FRAMES * 2 * sizeof(int16_t);
+    err = i2s_channel_read(rx, destination, block_bytes, &bytes, 200);
+    if (err != ESP_OK || bytes != block_bytes ||
+        esp_timer_get_time() > deadline) {
       failure = "MIC_READ_FAILED";
       goto cleanup;
     }
-    received += bytes;
+#ifdef CONFIG_IDF_TARGET_ESP32C5
+    cube_pdm_to_pcm(&filter, raw, pcm, MIC_PCM_FRAMES);
+#endif
   }
   i2s_channel_disable(rx);
   rx_enabled = false;
   cube_indicators_set_mic_active(false);
   portENTER_CRITICAL(&lock);
   emitting = false;
-  int64_t capture_start = capture_first_end - 10000;
+  int64_t capture_start = capture_first_end - MIC_BLOCK_US;
   bool overflow = capture_overflow;
   int64_t markers[3];
   memcpy(markers, tone_times, sizeof(markers));
@@ -301,10 +364,12 @@ cleanup:
     i2s_channel_disable(rx);
   if (rx)
     i2s_del_channel(rx);
-  free(recording);
   cube_indicators_set_mic_active(false);
   portENTER_CRITICAL(&lock);
   emitting = false;
+#ifdef CONFIG_IDF_TARGET_ESP32C5
+  probe_pcm = NULL;
+#endif
   /* Intent is set under the same guard as the RTSP source event. A newly
    * connected source keeps its own play intent and always wins. */
   if (!client_connected)
@@ -313,6 +378,7 @@ cleanup:
   strlcpy(error_code, failure ? failure : "", sizeof(error_code));
   active = false;
   portEXIT_CRITICAL(&lock);
+  free(recording);
   ESP_LOGI(TAG, "Calibration %s%s%s", failure ? "failed" : "saved",
            failure ? ": " : "", failure ? failure : "");
   vTaskDelete(NULL);

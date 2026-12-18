@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Interactive or one-command product build/flash. Python 3.10+, ESP-IDF 5.5.5."""
+"""Interactive or one-command product build/flash. ESP-IDF 5.5.5 (S3) or 6.1 (C5)."""
 from __future__ import annotations
 
 import argparse
@@ -42,43 +42,70 @@ def idf_version(path):
         return None
 
 
-def find_idf(explicit):
+def find_idf(explicit, chip="esp32s3", registered=()):
+    expected = product.CHIPS[chip].idf_version
     if explicit:
         path = explicit.expanduser().resolve()
-        if idf_version(path) != product.IDF_VERSION:
-            raise ValueError(f"--idf-path 必须指向 ESP-IDF {product.IDF_VERSION}：{path}")
+        if idf_version(path) != expected:
+            raise ValueError(f"--idf-path 必须指向 ESP-IDF {expected}：{path}")
         return path
-    candidates = [os.environ.get("IDF_PATH"), "C:/esp/v5.5.5/esp-idf",
-                  "C:/Espressif/frameworks/esp-idf-v5.5.5",
-                  Path.home() / "esp/v5.5.5/esp-idf", Path.home() / "esp/esp-idf"]
+    tag = "v" + expected.removesuffix(".0")
+    candidates = [os.environ.get("IDF_PATH"), *registered, f"C:/esp/{tag}/esp-idf",
+                  f"C:/Espressif/frameworks/esp-idf-{tag}",
+                  Path.home() / f"esp/{tag}/esp-idf", Path.home() / "esp/esp-idf"]
     for candidate in candidates:
-        if candidate and idf_version(Path(candidate)) == product.IDF_VERSION:
+        if candidate and idf_version(Path(candidate)) == expected:
             return Path(candidate).resolve()
-    raise ValueError("找不到 ESP-IDF 5.5.5。请安装后使用 --idf-path 指定目录，或先运行其 export 脚本。")
+    raise ValueError(f"找不到 ESP-IDF {expected}。请安装后使用 --idf-path 指定目录，或先运行其 export 脚本。")
+
+
+def eim_installations(tools_path):
+    # EIM stores its registry beside the downloaded tools, unlike idf_tools.py.
+    for registry in (tools_path / "eim_idf.json", tools_path / "tools/eim_idf.json"):
+        if registry.is_file():
+            data = json.loads(registry.read_text(encoding="utf-8-sig"))
+            return {Path(row["path"]).resolve(): row for row in data["idfInstalled"]}
+    return {}
 
 
 def prepare_toolchain(args):
     """Export IDF as data, never evaluate generated shell commands or install tools."""
-    idf = find_idf(args.idf_path)
-    default_tools = Path("C:/Espressif") if os.name == "nt" and Path("C:/Espressif/python_env").is_dir() else Path.home() / ".espressif"
+    default_tools = Path("C:/Espressif") if os.name == "nt" and Path("C:/Espressif").is_dir() else Path.home() / ".espressif"
     tools_path = Path(args.idf_tools_path or os.environ.get("IDF_TOOLS_PATH") or default_tools).expanduser().resolve()
+    installations = eim_installations(tools_path) if args.chip == "esp32c5" else {}
+    idf = find_idf(args.idf_path, args.chip, installations)
+    series = product.CHIPS[args.chip].idf_version.rsplit(".", 1)[0]
     suffix = Path("Scripts/python.exe") if os.name == "nt" else Path("bin/python")
-    candidates = sorted((tools_path / "python_env").glob("idf5.5_py*_env"), reverse=True)
-    current_env = os.environ.get("IDF_PYTHON_ENV_PATH")
-    if current_env and Path(current_env).name.startswith("idf5.5_py"):
-        candidates.insert(0, Path(current_env))
-    matching = tools_path / "python_env" / f"idf5.5_py{sys.version_info.major}.{sys.version_info.minor}_env"
-    candidates.insert(0, matching)
-    environment = next((p for p in candidates if (p / suffix).is_file()), None)
-    if environment is None:
-        raise ValueError(f"{tools_path} 下缺少 IDF 5.5 Python 环境，请先运行 ESP-IDF 安装程序。")
-    python = environment / suffix
+    if idf in installations:
+        row = installations[idf]
+        tools_path = Path(row["idfToolsPath"]).resolve()
+        python = Path(row["python"]).absolute()
+        environment = python.parent.parent
+    else:
+        if not args.idf_tools_path and tools_path.name == "tools" and (tools_path.parent / "python_env").is_dir():
+            tools_path = tools_path.parent
+        candidates = sorted((tools_path / "python_env").glob(f"idf{series}_py*_env"), reverse=True)
+        current_env = os.environ.get("IDF_PYTHON_ENV_PATH")
+        if current_env and Path(current_env).name.startswith(f"idf{series}_py"):
+            candidates.insert(0, Path(current_env))
+        matching = tools_path / "python_env" / f"idf{series}_py{sys.version_info.major}.{sys.version_info.minor}_env"
+        candidates.insert(0, matching)
+        environment = next((p for p in candidates if (p / suffix).is_file()), matching)
+        python = environment / suffix
+    if not python.is_file():
+        raise ValueError(f"{tools_path} 下缺少 IDF {series} Python 环境，请先运行 ESP-IDF 安装程序。")
     env = dict(os.environ, IDF_PATH=str(idf), IDF_TOOLS_PATH=str(tools_path),
                IDF_PYTHON_ENV_PATH=str(environment), PYTHONUTF8="1")
-    # A caller may have activated the transmitter's IDF 6.1 environment.
+    # A caller may have activated the other chip's IDF environment.
     env.pop("PYTHONHOME", None)
     env.pop("PYTHONPATH", None)
-    exported = invoke([python, idf / "tools/idf_tools.py", "export", "--format", "key-value"], env, capture=True)
+    env["IDF_TARGET"] = args.chip
+    export_env = env.copy()
+    if idf in installations and tools_path.name == "tools":
+        # idf_tools.py appends /tools to locate the compilers. The EIM
+        # constraints file used by idf.py itself lives directly in tools_path.
+        export_env["IDF_TOOLS_PATH"] = str(tools_path.parent)
+    exported = invoke([python, idf / "tools/idf_tools.py", "export", "--format", "key-value"], export_env, capture=True)
     for line in exported.splitlines():
         key, separator, value = line.partition("=")
         if separator and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key):
@@ -87,8 +114,7 @@ def prepare_toolchain(args):
                     value = value.replace(placeholder, env.get("PATH", ""))
             env[key] = value
     version = invoke([python, idf / "tools/idf.py", "--version"], env, capture=True).strip()
-    if not re.fullmatch(r"ESP-IDF v?5\.5\.5", version):
-        raise ValueError(f"需要 ESP-IDF 5.5.5，当前为：{version}")
+    product.check_idf_version(version, args.chip)
     return Toolchain(python, idf, tools_path, env)
 
 
@@ -159,6 +185,8 @@ def reusable_command(args, toolchain, windows=None):
     command = [sys.executable, str(Path(__file__).resolve()), "--product", args.product,
                "--action", args.action, "--idf-path", str(toolchain.idf_path),
                "--idf-tools-path", str(toolchain.tools_path)]
+    if args.chip != "esp32s3":
+        command += ["--chip", args.chip]
     if args.fresh:
         command.append("--fresh")
     if args.action != "build":
@@ -174,7 +202,7 @@ def reusable_command(args, toolchain, windows=None):
 
 
 def flash_command(toolchain, args, segments):
-    command = [toolchain.python, "-m", "esptool", "--chip", "esp32s3", "--port", args.port,
+    command = [toolchain.python, "-m", "esptool", "--chip", args.chip, "--port", args.port,
                "--baud", str(args.baud), "--before", "default_reset", "--after", "hard_reset",
                "write_flash", "--flash_mode", "dio", "--flash_freq", "80m", "--flash_size", "16MB"]
     for address, path in segments:
@@ -190,44 +218,48 @@ def check_flash_size(output):
 
 def run_action(args, toolchain):
     print(f"\n产品：{product.PRODUCTS[args.product]}（{args.product}）")
-    print(f"操作：{ACTIONS[args.action]}；ESP-IDF：{product.IDF_VERSION}")
+    print(f"操作：{ACTIONS[args.action]}；芯片：{args.chip}；ESP-IDF：{product.CHIPS[args.chip].idf_version}")
     if args.action != "build":
         print(f"串口：{args.port}；波特率：{args.baud}；分段写入应用与 SPIFFS，保留 NVS。")
     if args.dry_run:
         print("预演：不编译、不连接设备、不刷写。正式执行会先校验构建，再检查芯片和 Flash。")
         return
     if args.action != "flash":
-        command = [toolchain.python, ROOT / "scripts/product.py", "build", args.product]
+        command = [toolchain.python, ROOT / "scripts/product.py", "build", args.product, "--chip", args.chip]
         if args.fresh:
             command.append("--fresh")
         invoke(command, toolchain.env)
     if args.action != "build":
-        metadata, segments = product.verified_flash_build(args.product)
+        metadata, segments = product.verified_flash_build(args.product, chip=args.chip)
         print(f'构建版本：{metadata["product_version"]}；源码：{metadata["source"]["commit"][:12]}'
               f'；未提交修改：{metadata["source"]["dirty"]}')
-        # The explicit chip argument makes esptool reject any non-S3 chip before writing.
-        probe = [toolchain.python, "-m", "esptool", "--chip", "esp32s3", "--port", args.port,
+        # esptool verifies the ROM chip family on both the probe and write.
+        probe = [toolchain.python, "-m", "esptool", "--chip", args.chip, "--port", args.port,
                  "--baud", str(args.baud), "--after", "hard_reset", "flash_id"]
         output = invoke(probe, toolchain.env, capture=True)
         print(output, end="" if output.endswith("\n") else "\n")
         check_flash_size(output)
+        model = re.search(r"Chip (?:is|type:)\s*(ESP32-?[A-Z0-9]+)\b", output, re.IGNORECASE)
+        if not model or model[1].replace("-", "").lower() != args.chip:
+            raise ValueError(f"无法确认目标芯片为 {args.chip}，已停止刷机。")
         # Recheck source and image hashes after the serial probe as well.
-        _, segments = product.verified_flash_build(args.product)
+        _, segments = product.verified_flash_build(args.product, chip=args.chip)
         invoke(flash_command(toolchain, args, segments), toolchain.env)
         print("刷机完成；esptool 已校验写入数据，设备已复位。播放与其他功能需实机验收。")
     else:
-        print(f"编译完成：{product.build_dir(args.product)}")
+        print(f"编译完成：{product.build_dir(args.product, chip=args.chip)}")
 
 
 def parser():
     result = argparse.ArgumentParser(description=__doc__, epilog="无参数进入交互菜单；Windows 输出 PowerShell 可复用命令。")
     result.add_argument("--product", "-p", choices=product.PRODUCTS, help="产品型号")
+    result.add_argument("--chip", choices=product.CHIPS, default="esp32s3", help="主控芯片，默认 esp32s3；esp32c5 仅用于开发")
     result.add_argument("--action", "-a", choices=ACTIONS, help="build / build-flash / flash")
     result.add_argument("--port", help="刷机串口，例 COM12 或 /dev/ttyUSB0")
     result.add_argument("--baud", type=positive, help=f"刷机波特率，默认 {BAUD}")
     result.add_argument("--fresh", action="store_true", help="干净编译，重新生成产品 sdkconfig")
     result.add_argument("--interactive", "-i", action="store_true", help="通过菜单补全未指定的选项")
-    result.add_argument("--idf-path", type=Path, help="ESP-IDF 5.5.5 目录（可自动查找）")
+    result.add_argument("--idf-path", type=Path, help="ESP-IDF 目录，S3 使用 5.5.5，C5 使用 6.1（可自动查找）")
     result.add_argument("--idf-tools-path", type=Path, help="Espressif 工具安装目录")
     result.add_argument("--list-ports", action="store_true", help="列出串口，不打开设备")
     result.add_argument("--dry-run", action="store_true", help="仅显示选择和命令，不编译或连接设备")
@@ -269,7 +301,12 @@ def main(argv=None):
         cli.error("请同时指定 --product 与 --action，或使用 --interactive。")
     command = None
     try:
-        if args.target or args.security_profile != "development" or args.auto_detect or args.flash_encryption or args.secure_boot:
+        manufacturing_mode = (args.target or args.security_profile != "development" or
+                              args.auto_detect or args.flash_encryption or args.secure_boot)
+        if args.chip == "esp32c5" and (manufacturing_mode or args.signing_key or args.s3_port or
+                args.wroom_port or args.job or args.s3_manifest or args.wroom_manifest):
+            raise ValueError("ESP32-C5 仅支持 development 单板操作，请用 --port 指定刷机串口。")
+        if manufacturing_mode:
             if use_menu or not args.product or not args.action:
                 raise ValueError("双板/量产入口请显式指定 --product、--action、--target")
             if args.action == "flash" and args.fresh:

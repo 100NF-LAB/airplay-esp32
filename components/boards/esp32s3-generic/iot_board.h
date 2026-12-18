@@ -6,8 +6,13 @@
 #include "board_common.h"
 #include "sdkconfig.h"
 
+#ifdef CONFIG_BOARD_ESP32C5_WROOM
+#define BOARD_NAME        "ESP32-C5-WROOM-1"
+#define BOARD_DESCRIPTION "ESP32-C5-WROOM-1 product carrier"
+#else
 #define BOARD_NAME        "ESP32-S3 Generic"
 #define BOARD_DESCRIPTION "Generic ESP32-S3 dev board with external I2S DAC"
+#endif
 
 // I2S configuration
 #define BOARD_I2S_SCK_GPIO CONFIG_I2S_SCK_IO

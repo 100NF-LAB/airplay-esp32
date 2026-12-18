@@ -670,9 +670,11 @@ esp_err_t audio_output_init(void) {
   push_channel_mode_to_dsp(channel_mode);
 
   i2s_chan_config_t chan_cfg =
-#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+#if defined(CONFIG_PRODUCT_ANYPLAY_CUBE) && !defined(CONFIG_IDF_TARGET_ESP32C5)
       I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_1, I2S_ROLE_MASTER);
 #else
+      // C5 has one I2S controller. STD TX and PDM RX are separate simplex
+      // channels with independent clocks; only TX is owned by this task.
       I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
 #endif
   chan_cfg.dma_desc_num = I2S_DMA_DESC_NUM;

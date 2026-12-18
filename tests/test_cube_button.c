@@ -188,13 +188,13 @@ void vTaskDelete(void *handle) {
   (void)handle;
 }
 int gpio_config(const gpio_config_t *config) {
-  assert(config->pin_bit_mask == 1 && config->pull_up_en &&
-         config->mode == GPIO_MODE_INPUT &&
+  assert(config->pin_bit_mask == (1ULL << CONFIG_CUBE_BUTTON_GPIO) &&
+         config->pull_up_en && config->mode == GPIO_MODE_INPUT &&
          config->intr_type == GPIO_INTR_DISABLE);
   return ESP_OK;
 }
 int gpio_get_level(int pin) {
-  assert(pin == 0);
+  assert(pin == CONFIG_CUBE_BUTTON_GPIO);
   if (recovery_input)
     return !(clock_ms >= 100 && clock_ms < 12000);
   return !((clock_ms >= 100 && clock_ms < 200) ||
@@ -332,7 +332,7 @@ int main(void) {
     action_task(NULL);
   assert(factory_calls == 1 && !recovery_requested && queue.count == 0);
   assert(calls[CUBE_BUTTON_RESTART] == previous_restarts);
-  puts("Cube button: NVS, strict fragmented API, dispatch, GPIO0, input queue "
+  puts("Cube button: NVS, strict fragmented API, dispatch, BOOT, input queue "
        "overflow and independent action worker passed");
   return 0;
 }

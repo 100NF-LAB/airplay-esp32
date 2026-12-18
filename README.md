@@ -17,8 +17,9 @@
 </div>
 
 本 fork 共同维护 **ANYPLAY Cube** 和 **DSPBOX Pro**。功能、WebUI、引脚及基本升级说明见
-[产品文档索引](docs/products/README.md)。两款产品使用 ESP-IDF 5.5.5，构建入口为
-`python scripts/firmware.py`，WebUI 位于 `data/www/`。
+[产品文档索引](docs/products/README.md)。构建入口为 `python scripts/firmware.py`，WebUI 位于 `data/www/`。
+默认 S3 使用 ESP-IDF 5.5.5。两款产品的 C5 开发板方案使用 ESP32-C5-WROOM-1-N16R8
+自制底板和 ESP-IDF 6.1，使用 `--chip esp32c5` 选择。具体引脚和构建命令见各型号说明。
 
 下方是上游通用板说明。通用板（含 XIAO ESP32-C5）使用 ESP-IDF 6.1 或更高版本，
 WebUI 位于 `generic-data/www/`。产品和通用板分别使用独立构建目录和依赖锁。

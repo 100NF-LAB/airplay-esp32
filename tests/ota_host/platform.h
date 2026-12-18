@@ -11,6 +11,7 @@ typedef int esp_err_t;
 #define ESP_ERR_INVALID_STATE   0x103
 #define ESP_ERR_INVALID_SIZE    0x104
 #define ESP_ERR_NOT_FOUND       0x105
+#define ESP_ERR_INVALID_CRC     0x109
 #define ESP_IMAGE_HEADER_MAGIC  0xe9
 #define ESP_IMAGE_MAX_SEGMENTS  16
 #define ESP_APP_DESC_MAGIC_WORD 0xabcd5432
@@ -20,8 +21,16 @@ typedef int esp_err_t;
 #define ESP_LOGI(...)           ((void)0)
 #define ESP_LOGW(...)           ((void)0)
 typedef struct {
-  uint8_t magic, segment_count, rest[21], hash_appended;
+  uint8_t magic, segment_count, spi_and_entry[10];
+  uint16_t chip_id;
+  uint8_t revision_and_reserved[9], hash_appended;
 } esp_image_header_t;
+#define ESP_CHIP_ID_ESP32S3 0x0009
+#define ESP_CHIP_ID_ESP32C5 0x0017
+extern uint16_t test_chip_id;
+#define CONFIG_IDF_FIRMWARE_CHIP_ID test_chip_id
+#define CONFIG_IDF_TARGET \
+  (test_chip_id == ESP_CHIP_ID_ESP32C5 ? "esp32c5" : "esp32s3")
 typedef struct {
   uint32_t load_addr, data_len;
 } esp_image_segment_header_t;

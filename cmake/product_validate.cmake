@@ -21,13 +21,19 @@ elseif(AIRPLAY_PRODUCT STREQUAL "dspbox-pro")
     endif()
 endif()
 if(NOT AIRPLAY_PRODUCT STREQUAL "generic")
-    if(NOT IDF_TARGET STREQUAL "esp32s3")
-        message(FATAL_ERROR "Both product mainboards require IDF_TARGET=esp32s3")
+    if(IDF_TARGET STREQUAL "esp32c5")
+        if(NOT CONFIG_BOARD_ESP32C5_WROOM OR CONFIG_ANYPLAY_CUBE_USB_HOST OR
+           CONFIG_ANYPLAY_SECURITY_TEST OR CONFIG_ANYPLAY_PRODUCTION)
+            message(FATAL_ERROR "C5 products require the WROOM development board profile")
+        endif()
+        include("${CMAKE_CURRENT_LIST_DIR}/product_c5_pins.cmake")
+    elseif(NOT IDF_TARGET STREQUAL "esp32s3" OR NOT CONFIG_SPIRAM_MODE_OCT)
+        message(FATAL_ERROR "Select ESP32-S3 with Octal PSRAM or ESP32-C5-WROOM-1")
     endif()
     if(NOT CONFIG_ESPTOOLPY_FLASHMODE STREQUAL "dio" OR
        NOT CONFIG_ESPTOOLPY_FLASHFREQ STREQUAL "80m" OR
        NOT CONFIG_ESPTOOLPY_FLASHSIZE STREQUAL "16MB" OR
-       NOT CONFIG_SPIRAM_MODE_OCT)
-        message(FATAL_ERROR "Product hardware requires DIO / 80 MHz / 16 MB / Octal PSRAM")
+       NOT CONFIG_SPIRAM)
+        message(FATAL_ERROR "Product hardware requires DIO / 80 MHz / 16 MB / PSRAM")
     endif()
 endif()

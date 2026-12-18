@@ -11,6 +11,37 @@
 #include "../main/products/anyplay_cube/indicator_colors.c"
 #include "../main/products/anyplay_cube/calibration_math.c"
 
+static void test_raw_pdm(void) {
+  const size_t position = 701, count = 2560;
+  int16_t *pcm = calloc(count * 2, sizeof(int16_t));
+  assert(pcm);
+  for (unsigned channel = 0; channel < 2; ++channel) {
+    cube_pdm_filter_t filter = {0};
+    unsigned accumulator = 0;
+    for (size_t frame = 0; frame < count; frame += 80) {
+      uint16_t raw[80 * 2 * CUBE_PDM_WORDS_PER_SAMPLE] = {0};
+      for (unsigned i = 0; i < 80; ++i) {
+        float t = ((int)(frame + i) - (int)position) / (float)CUBE_MIC_RATE;
+        int sample = (int)(5000.f * cube_probe(t, false));
+        // First-order sigma-delta modulator, with the unused slot stuck low.
+        for (unsigned bit = 0; bit < 64; ++bit) {
+          accumulator += (unsigned)(32768 + sample);
+          if (accumulator >= 65536) {
+            accumulator -= 65536;
+            raw[(i * 4 + bit / 16) * 2 + channel] |= 1u << (bit % 16);
+          }
+        }
+      }
+      cube_pdm_to_pcm(&filter, raw, pcm + frame * 2, 80);
+    }
+    float peak, confidence;
+    assert(cube_probe_find(pcm, count, 0, 1500, &peak, &confidence));
+    assert(fabsf(peak - position) <= 1 && confidence > .95f);
+    assert(pcm[2 * position + (1 - channel)] == INT16_MIN);
+  }
+  free(pcm);
+}
+
 static void test_color_balance(void) {
   const uint16_t weights[] = {3125, 5391, 1484};
   cube_rgb_t red = color(255, 0, 0, 255);
@@ -128,6 +159,7 @@ static void test_color_balance(void) {
 }
 
 int main(void) {
+  test_raw_pdm();
   test_color_balance();
   cube_indicator_state_t state = {0};
   cube_rgb_t colors[4];

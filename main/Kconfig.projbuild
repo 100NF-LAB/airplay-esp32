@@ -7,20 +7,21 @@ menu "Airplay ESP Configuration"
             bool "Generic upstream board"
         config PRODUCT_ANYPLAY_CUBE
             bool "ANYPLAY Cube"
-            depends on IDF_TARGET_ESP32S3
+            depends on IDF_TARGET_ESP32S3 || IDF_TARGET_ESP32C5
         config PRODUCT_DSPBOX_PRO
             bool "DSPBOX Pro"
-            depends on IDF_TARGET_ESP32S3
+            depends on IDF_TARGET_ESP32S3 || IDF_TARGET_ESP32C5
     endchoice
 
     menu "Cube cloud and manufacturing"
         depends on PRODUCT_ANYPLAY_CUBE
         config ANYPLAY_PRODUCTION
             bool "Production authorization and irreversible security profile"
+            depends on IDF_TARGET_ESP32S3
             default n
         config ANYPLAY_SECURITY_TEST
             bool "Dedicated security test board"
-            depends on !ANYPLAY_PRODUCTION
+            depends on IDF_TARGET_ESP32S3 && !ANYPLAY_PRODUCTION
             default n
         config ANYPLAY_CLOUD_URL
             string "Cloud HTTPS origin"
@@ -45,9 +46,31 @@ menu "Airplay ESP Configuration"
             range 0 48
             default 17
     endmenu
+    menu "Cube peripheral pins"
+        depends on PRODUCT_ANYPLAY_CUBE
+        config CUBE_BUTTON_GPIO
+            int "Host BOOT button"
+            default 28 if IDF_TARGET_ESP32C5
+            default 0
+        config CUBE_TX_EN_GPIO
+            int "Transmitter EN (open drain)"
+            default 0 if IDF_TARGET_ESP32C5
+            default 15
+        config CUBE_TX_BOOT_GPIO
+            int "Transmitter BOOT (open drain)"
+            default 1 if IDF_TARGET_ESP32C5
+            default 16
+        config CUBE_PDM_CLK_GPIO
+            int "PDM microphone clock"
+            default 2 if IDF_TARGET_ESP32C5
+            default 4
+        config CUBE_PDM_DATA_GPIO
+            int "PDM microphone input"
+            default 6
+    endmenu
     config ANYPLAY_CUBE_USB_HOST
         bool "Enable ANYPLAY Cube USB Host audio output (experimental)"
-        depends on PRODUCT_ANYPLAY_CUBE && AUDIO_OUTPUT_I2S && BT_UART_ENABLED
+        depends on PRODUCT_ANYPLAY_CUBE && AUDIO_OUTPUT_I2S && BT_UART_ENABLED && IDF_TARGET_ESP32S3
         default n
         help
             Enable UAC1 output and automatic Bluetooth/USB routing on GPIO19/20.

@@ -2,7 +2,7 @@
 
 [返回产品目录](../../README.md)
 
-DSPBOX Pro 由 ESP32-S3 通过 Wi-Fi 接收 AirPlay 音频，经 S/PDIF 接入 BP1048 音频系统，
+DSPBOX Pro 默认使用 ESP32-S3，也提供 ESP32-C5 开发方案。主控通过 Wi-Fi 接收 AirPlay 音频，经 S/PDIF 接入 BP1048 音频系统，
 通过 UART 联动音源、音量与播放状态，并使用 SH1106 OLED 显示曲目信息。
 
 ## 功能与首次使用
@@ -65,6 +65,24 @@ GPIO15 是芯片数字信号，须经过相应接口电路，不能直接视为�
 RGB 通过选择电路切换控制权，不把 BP1048 与 S3 的数据输出直接短接；OLED 和灯珠供电按实际模块规格连接。
 原生 USB GPIO19/20 不作为本产品的音频输出。
 
+## ESP32-C5 主控开发接线
+
+使用 [ESP32-C5-WROOM-1-N16R8](https://www.espressif.com/sites/default/files/documentation/esp32-c5-wroom-1_wroom-1u_datasheet_en.pdf)
+自制底板，16 MB Flash、8 MB Quad PSRAM。使用 3.3 V 电平和共同的 GND，方向相对 C5。
+
+| 功能 | C5 GPIO | 方向 | 对端 |
+|---|---|---|---|
+| S/PDIF | 9 | 输出 | BP1048 数字音频输入电路，44.1 kHz |
+| UART1 TX / RX | 23 / 24 | 输出 / 输入 | BP1048 RX / TX，115200/8N1 |
+| OLED SDA / SCL | 0 / 1 | 双向 / 输出 | SH1106，0x3C，上拉到 3.3 V |
+| RGB 数据 | 6 | 输出 | RGB 选择电路的主控数据输入 |
+| RGB_SEL | 2 | 输出 | 低为 BP1048，高为 C5 |
+| UART0 TX / RX | 11 / 12 | 输出 / 输入 | 调试器 RX / TX |
+| USB D− / D+ | 13 / 14 | 双向 | USB Serial/JTAG 下载及日志 |
+
+GPIO0/1 用于 OLED，不接外部 32 kHz 晶振。GPIO15 留给 PSRAM。GPIO27、28 保持上拉，
+按住 GPIO28 拉低并复位可进入下载模式。上板后需验证 BP1048 音量保护、切换休眠及 OLED 唤醒。
+
 ## 固件更新
 
 选择 **`dspbox-pro`** 固件，不能与 ANYPLAY Cube 互刷。
@@ -72,4 +90,8 @@ RGB 通过选择电路切换控制权，不把 BP1048 与 S3 的数据输出直�
 已有设备使用配套分段升级包保留 Wi-Fi、设备名和产品设置；`factory.bin` 用于新机初始化，会覆盖已有设置。
 
 在仓库根目录运行 `python scripts/firmware.py`，按菜单选择 DSPBOX Pro、操作与实际端口。
-主控使用 ESP-IDF 5.5.5；本仓库固件不包含 BP1048 固件升级。
+S3 主控使用 ESP-IDF 5.5.5。BP1048 固件单独升级。
+
+C5 主控使用 ESP-IDF 6.1 开发配置，运行
+`python scripts/firmware.py --product dspbox-pro --chip esp32c5 --action build --fresh`。
+应用及 SPIFFS 在 `build/products/dspbox-pro-esp32c5/`。升级请选择同型号、同芯片镜像。

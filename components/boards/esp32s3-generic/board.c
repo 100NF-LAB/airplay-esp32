@@ -15,7 +15,7 @@
 #include "driver/i2c_master.h"
 #include "esp_log.h"
 
-static const char TAG[] = "ESP32S3-Generic";
+static const char TAG[] = BOARD_NAME;
 
 static bool s_board_initialized = false;
 

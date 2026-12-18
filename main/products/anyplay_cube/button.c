@@ -111,9 +111,9 @@ static void input_task(void *arg) {
   for (;;) {
     cube_button_mapping_t mapping = cube_button_config_snapshot();
     cube_button_event_t event;
-    bool emitted = cube_button_sample(&state, gpio_get_level(GPIO_NUM_0) == 0,
-                                      (uint64_t)esp_timer_get_time() / 1000,
-                                      &mapping, &event);
+    bool emitted = cube_button_sample(
+        &state, gpio_get_level(CONFIG_CUBE_BUTTON_GPIO) == 0,
+        (uint64_t)esp_timer_get_time() / 1000, &mapping, &event);
     if (emitted && event.action == CUBE_BUTTON_FACTORY_RESET) {
       /* Recovery has a dedicated latch, so a full normal-action queue cannot
        * discard it. The existing action task performs all slow work. */
@@ -135,7 +135,7 @@ esp_err_t cube_button_init(void) {
   if (err != ESP_OK)
     ESP_LOGW(TAG, "Using button defaults until settings recover: %s",
              esp_err_to_name(err));
-  gpio_config_t config = {.pin_bit_mask = 1ULL << GPIO_NUM_0,
+  gpio_config_t config = {.pin_bit_mask = 1ULL << CONFIG_CUBE_BUTTON_GPIO,
                           .mode = GPIO_MODE_INPUT,
                           .pull_up_en = GPIO_PULLUP_ENABLE,
                           .pull_down_en = GPIO_PULLDOWN_DISABLE,

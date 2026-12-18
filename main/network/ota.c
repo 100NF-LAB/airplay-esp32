@@ -28,8 +28,8 @@ static const char *TAG = "ota";
 
 /* Read the app descriptor before esp_ota_begin(), which may erase flash.
  * memcpy avoids depending on the alignment of the HTTP receive buffer. */
-static esp_err_t ota_validate_prefix(const uint8_t *image, size_t len) {
-  if (len < OTA_PREFIX_SIZE) {
+esp_err_t ota_validate_prefix(const uint8_t *image, size_t len) {
+  if (!image || len < OTA_PREFIX_SIZE) {
     return ESP_ERR_INVALID_SIZE;
   }
   esp_image_header_t header;
@@ -43,6 +43,10 @@ static esp_err_t ota_validate_prefix(const uint8_t *image, size_t len) {
       segment.data_len < sizeof(app) ||
       app.magic_word != ESP_APP_DESC_MAGIC_WORD) {
     return ESP_ERR_INVALID_STATE;
+  }
+  if (header.chip_id != CONFIG_IDF_FIRMWARE_CHIP_ID) {
+    ESP_LOGE(TAG, "Firmware chip does not match %s", CONFIG_IDF_TARGET);
+    return ESP_ERR_INVALID_ARG;
   }
 #if CONFIG_PRODUCT_ANYPLAY_CUBE || CONFIG_PRODUCT_DSPBOX_PRO
   const esp_app_desc_t *running = esp_app_get_description();

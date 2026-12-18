@@ -71,14 +71,16 @@ def main() -> int:
                   ROOT / "main/products/dspbox_pro", ROOT / "main/services"]
         tests = [
             ("test_button_gesture", common, [], []),
-            ("test_cube_button", [ROOT / "tests/button_host",
-                                  ROOT / "tests/hostname_api_host", ROOT / "tests/bt_uart_host", *common, cjson],
-             [cjson / "cJSON.c"], ["-DCONFIG_PRODUCT_ANYPLAY_CUBE=1"]),
+            *(("test_cube_button", [ROOT / "tests/button_host", ROOT / "tests/hostname_api_host",
+                                    ROOT / "tests/bt_uart_host", *common, cjson],
+               [cjson / "cJSON.c"], ["-DCONFIG_PRODUCT_ANYPLAY_CUBE=1", f"-DCONFIG_CUBE_BUTTON_GPIO={pin}"])
+              for pin in (0, 28)),
             ("test_logo_delay", common, [], []),
             ("test_cube_hardware", common, [], []),
             ("test_cube_factory_reset", [ROOT / "tests/button_host", ROOT / "tests/bt_uart_host", *common, cjson],
              [cjson / "cJSON.c"], []),
             ("test_software_eq_dsp", [ROOT / "main/audio"], [], []),
+            ("test_software_eq_dsp_c5", [ROOT / "main/audio"], [], []),
             ("test_software_eq_service", [ROOT / "tests/software_eq_host", ROOT / "main/audio", cjson],
              [cjson / "cJSON.c"], []),
             ("test_usb_output_policy", [ROOT / "main/audio"], [], []),
@@ -101,7 +103,8 @@ def main() -> int:
             ("test_hostname", [ROOT / "tests/hostname_host", ROOT / "main/network"], [], []),
             ("test_hostname_api", [ROOT / "tests/hostname_api_host", ROOT / "tests/hostname_host",
                                    ROOT / "main/network", cjson], [cjson / "cJSON.c"], []),
-            ("test_ota", [ROOT / "tests/ota_host", ROOT / "main/network"], [],
+            ("test_ota", [ROOT / "tests/ota_host", ROOT / "main/network", cjson],
+             [cjson / "cJSON.c"],
              ["-DCONFIG_PRODUCT_ANYPLAY_CUBE=1"]),
         ]
         suffix = ".exe" if os.name == "nt" else ""
