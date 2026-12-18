@@ -26,7 +26,7 @@
 #include "display.h"
 #include "gbk_utf8.h"
 #include "power_save.h"
-#include "rtsp_events.h"
+#include "playback_events.h"
 #include "settings.h"
 #include "spiram_task.h"
 
@@ -129,14 +129,12 @@ static bool s_media_playing = false;
 static bool s_media_session = false;     // BT now-playing UI active on OLED
 static int64_t s_last_media_info_us = 0; // last time we had title/artist/album
 static bool s_bt_media_display = false;  // WebUI experimental; default off
-static bool s_suppress_coex = false;  // ignore self-emitted RTSP events in coex
-static bool s_soc_powered = true;     // BP1048 TX (ESP RX) high = on
-static int64_t s_rx_low_since_us = 0; // 0 = not currently observing LOW
+static bool s_soc_powered = true;        // BP1048 TX (ESP RX) high = on
+static int64_t s_rx_low_since_us = 0;    // 0 = not currently observing LOW
 
-static void emit_local(rtsp_event_t event, const rtsp_event_data_t *data) {
-  s_suppress_coex = true;
-  rtsp_events_emit(event, data);
-  s_suppress_coex = false;
+static void emit_local(playback_event_t event,
+                       const playback_event_data_t *data) {
+  playback_events_emit(PLAYBACK_SOURCE_BLUETOOTH, event, data);
 }
 
 static void boot_prefer_mode(void);
@@ -731,7 +729,7 @@ static void pause_airplay_for_yield(void) {
   }
   audio_receiver_stop();
   // Drive OLED to paused; HOLD must not reclaim S/PDIF (see on_event).
-  emit_local(RTSP_EVENT_PAUSED, NULL);
+  playback_events_emit(PLAYBACK_SOURCE_AIRPLAY, PLAYBACK_EVENT_PAUSED, NULL);
 }
 
 static void apply_airplay_volume(void) {
@@ -780,9 +778,9 @@ static void restore_saved_state(void) {
 }
 
 static void emit_volume_percent(uint8_t pct) {
-  rtsp_event_data_t data = {0};
+  playback_event_data_t data = {0};
   data.volume.volume_percent = pct;
-  rtsp_events_emit(RTSP_EVENT_VOLUME, &data);
+  emit_local(PLAYBACK_EVENT_VOLUME, &data);
 }
 
 static void parse_title_artist(const char *raw, char *title, size_t tlen,
@@ -819,7 +817,7 @@ static void end_media_session(const char *reason) {
     return;
   }
   ESP_LOGI(TAG, "media session end (%s)", reason ? reason : "?");
-  emit_local(RTSP_EVENT_DISCONNECTED, NULL);
+  emit_local(PLAYBACK_EVENT_DISCONNECTED, NULL);
   s_media_session = false;
   s_media_playing = false;
   s_title_ver = 0xFF;
@@ -862,7 +860,7 @@ static void poll_media(bp1048_state_t coex) {
     album_ver = buf[13];
   }
 
-  rtsp_event_data_t meta = {0};
+  playback_event_data_t meta = {0};
   meta.metadata.duration_secs = dur;
   meta.metadata.position_secs = pos;
 
@@ -944,16 +942,16 @@ static void poll_media(bp1048_state_t coex) {
     s_media_playing = playing;
     // Skip CONNECTED ("已连接") — BT idle is standby "蓝牙模式"; go straight
     // to now-playing when metadata is present.
-    emit_local(playing ? RTSP_EVENT_PLAYING : RTSP_EVENT_PAUSED, NULL);
+    emit_local(playing ? PLAYBACK_EVENT_PLAYING : PLAYBACK_EVENT_PAUSED, NULL);
   } else if (playing != s_media_playing) {
     s_media_playing = playing;
     ESP_LOGI(TAG, "media %s", playing ? "playing" : "paused");
-    emit_local(playing ? RTSP_EVENT_PLAYING : RTSP_EVENT_PAUSED, NULL);
+    emit_local(playing ? PLAYBACK_EVENT_PLAYING : PLAYBACK_EVENT_PAUSED, NULL);
   }
 
   if (got_new_text || meta.metadata.title[0] || meta.metadata.artist[0] ||
       meta.metadata.album[0]) {
-    emit_local(RTSP_EVENT_METADATA, &meta);
+    emit_local(PLAYBACK_EVENT_METADATA, &meta);
   }
 }
 
@@ -1275,22 +1273,23 @@ static void bp1048_coex_post(bp1048_event_t event) {
   }
 }
 
-static void on_airplay_bp1048_event(rtsp_event_t event,
-                                    const rtsp_event_data_t *data,
+static void on_airplay_bp1048_event(playback_source_t source,
+                                    playback_event_t event,
+                                    const playback_event_data_t *data,
                                     void *user_data) {
   (void)data;
   (void)user_data;
-  if (s_suppress_coex) {
+  if (source != PLAYBACK_SOURCE_AIRPLAY) {
     return;
   }
   // PLAYING/CONNECTED reclaim S/PDIF (including after a manual BT yield).
   // PAUSED only cancels a pending restore — it must not yank the SoC back
   // to optical while the user is on BT.
-  if (event == RTSP_EVENT_CLIENT_CONNECTED || event == RTSP_EVENT_PLAYING) {
+  if (event == PLAYBACK_EVENT_CONNECTED || event == PLAYBACK_EVENT_PLAYING) {
     bp1048_coex_post(BP1048_EVT_ACTIVE);
-  } else if (event == RTSP_EVENT_PAUSED) {
+  } else if (event == PLAYBACK_EVENT_PAUSED) {
     bp1048_coex_post(BP1048_EVT_HOLD);
-  } else if (event == RTSP_EVENT_DISCONNECTED) {
+  } else if (event == PLAYBACK_EVENT_DISCONNECTED) {
     bp1048_coex_post(BP1048_EVT_DISCONNECTED);
   }
 }
@@ -1303,7 +1302,8 @@ static void bp1048_dac_set_volume(float volume_db) {
   }
   bp1048_set_volume(v, false);
   xSemaphoreGive(s_mutex);
-  // AirPlay path already emits RTSP_EVENT_VOLUME from rtsp_conn; no duplicate.
+  // AirPlay path already emits PLAYBACK_EVENT_VOLUME from rtsp_conn; no
+  // duplicate.
 }
 
 static const dac_ops_t s_bp1048_ops = {
@@ -1360,7 +1360,7 @@ esp_err_t bt_soc_uart_init(void) {
   }
 
   dac_register(&s_bp1048_ops);
-  rtsp_events_register(on_airplay_bp1048_event, NULL);
+  playback_events_register_per_source(on_airplay_bp1048_event, NULL);
 
   bool media_ui = false;
   if (settings_get_bt_media_display(&media_ui) == ESP_OK) {

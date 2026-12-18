@@ -2,7 +2,7 @@
 
 #include <string.h>
 #include "plist.h"
-#include "rtsp_events.h"
+#include "playback_events.h"
 
 /* Missing fields preserve a previous snapshot; present empty fields clear it.
  * Keep this separate from display metadata, whose zero-initialized strings
@@ -53,7 +53,7 @@ static inline void rtsp_metadata_copy(char *out, size_t capacity,
 
 #define DMAP_MAX_NESTING 8
 static inline void rtsp_parse_dmap_metadata(const uint8_t *data, size_t length,
-                                            rtsp_metadata_t *meta,
+                                            playback_metadata_t *meta,
                                             rtsp_metadata_fields_t *fields,
                                             unsigned depth) {
   if (depth > DMAP_MAX_NESTING)
@@ -92,7 +92,7 @@ static inline void rtsp_parse_dmap_metadata(const uint8_t *data, size_t length,
 
 static inline void rtsp_parse_bplist_metadata(const uint8_t *data,
                                               size_t length,
-                                              rtsp_metadata_t *meta,
+                                              playback_metadata_t *meta,
                                               rtsp_metadata_fields_t *fields) {
   char text[METADATA_STRING_MAX];
   if (bplist_find_string(data, length, "itemName", text, sizeof(text))) {

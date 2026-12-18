@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 airplay-esp32 contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 #include "rtsp_conn.h"
 
 #include <stdlib.h>
@@ -5,12 +8,15 @@
 #include <unistd.h>
 
 #include "audio_receiver.h"
+#include "esp_log.h"
 #include "ptp_clock.h"
-#include "rtsp_events.h"
+#include "playback_events.h"
 #include "settings.h"
 #if defined(CONFIG_PRODUCT_ANYPLAY_CUBE) || defined(CONFIG_PRODUCT_DSPBOX_PRO)
 #include "night_mode.h"
 #endif
+
+static const char *TAG = "rtsp_conn";
 
 rtsp_conn_t *rtsp_conn_create(void) {
   rtsp_conn_t *conn = calloc(1, sizeof(rtsp_conn_t));
@@ -20,22 +26,20 @@ rtsp_conn_t *rtsp_conn_create(void) {
 
   // Load saved volume or use default
   float saved_volume;
-  if (settings_get_volume(&saved_volume) == ESP_OK) {
-    conn->volume_db = saved_volume;
-    // Apply volume curve
-    if (saved_volume <= -30.0f) {
-      conn->volume_q15 = 0;
-    } else if (saved_volume >= 0.0f) {
-      conn->volume_q15 = 32768;
-    } else {
-      float normalized = (saved_volume + 30.0f) / 30.0f;
-      conn->volume_q15 = (int32_t)(normalized * normalized * 32768.0f);
-    }
+  (void)settings_get_volume(&saved_volume);
+  conn->volume_db = saved_volume;
+  // Apply volume curve
+  if (saved_volume <= -30.0f) {
+    conn->volume_q15 = 0;
+  } else if (saved_volume >= 0.0f) {
+    conn->volume_q15 = 32768;
   } else {
-    conn->volume_db = -15.0f; // Half volume (midpoint of -30..0 dB range)
-    float normalized = (conn->volume_db + 30.0f) / 30.0f;
+    float normalized = (saved_volume + 30.0f) / 30.0f;
     conn->volume_q15 = (int32_t)(normalized * normalized * 32768.0f);
   }
+
+  ESP_LOGI(TAG, "New conn: starting volume=%.2f dB (q15=%ld)", conn->volume_db,
+           (long)conn->volume_q15);
 
   conn->data_socket = -1;
   conn->control_socket = -1;
@@ -147,7 +151,7 @@ void rtsp_conn_set_volume(rtsp_conn_t *conn, float volume_db) {
   // Notify observers (e.g. the display) so a volume overlay can show the new
   // level. Linear percent mirrors playback_control's db_to_dacp_percent so the
   // OLED matches the sender's AirPlay slider.
-  rtsp_event_data_t ev = {0};
+  playback_event_data_t ev = {0};
   if (volume_db <= -30.0f) {
     ev.volume.volume_percent = 0;
   } else if (volume_db >= 0.0f) {
@@ -156,7 +160,7 @@ void rtsp_conn_set_volume(rtsp_conn_t *conn, float volume_db) {
     ev.volume.volume_percent =
         (uint8_t)(((volume_db + 30.0f) / 30.0f) * 100.0f + 0.5f);
   }
-  rtsp_events_emit(RTSP_EVENT_VOLUME, &ev);
+  playback_events_emit(PLAYBACK_SOURCE_AIRPLAY, PLAYBACK_EVENT_VOLUME, &ev);
 }
 
 int32_t rtsp_conn_get_volume_q15(rtsp_conn_t *conn) {

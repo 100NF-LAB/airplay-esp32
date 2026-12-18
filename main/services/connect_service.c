@@ -5,6 +5,7 @@
 #include "hostname.h"
 #include "settings.h"
 #include "wifi.h"
+#include "web_server.h"
 #include "led.h"
 #include "esp_app_desc.h"
 #include "esp_crt_bundle.h"
@@ -528,6 +529,8 @@ static esp_err_t reply(httpd_req_t *req, cJSON *j) {
   esp_err_t e = httpd_resp_send(req, text, HTTPD_RESP_USE_STRLEN); free(text); return e;
 }
 static esp_err_t status_handler(httpd_req_t *req) {
+  if (!web_request_trusted(req))
+    return httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "Origin denied");
   cJSON *j = cJSON_CreateObject();
   cJSON_AddBoolToObject(j, "registered", identity_ok);
   cJSON_AddBoolToObject(j, "authorization_required", required());
@@ -559,7 +562,8 @@ static bool local_host(httpd_req_t *req) {
 }
 static esp_err_t action_handler(httpd_req_t *req) {
   char nonce[40];
-  if (!local_host(req) || httpd_req_get_hdr_value_str(req, "X-Connect-Nonce", nonce, sizeof(nonce)) != ESP_OK ||
+  if (!web_request_trusted(req) || !local_host(req) ||
+      httpd_req_get_hdr_value_str(req, "X-Connect-Nonce", nonce, sizeof(nonce)) != ESP_OK ||
       strcmp(nonce, csrf)) return httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "Local confirmation required");
   if (!req->content_len || req->content_len > 4096) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid request");
   char *buffer = calloc(1, req->content_len + 1);

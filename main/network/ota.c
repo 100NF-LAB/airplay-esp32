@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 airplay-esp32 contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 #include "ota.h"
 
 #include "esp_app_desc.h"
@@ -5,8 +8,15 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_ota_ops.h"
-#include "mbedtls/sha256.h"
 #include "sdkconfig.h"
+#ifdef ESP_PLATFORM
+#include "esp_idf_version.h"
+#endif
+#if defined(ESP_IDF_VERSION_MAJOR) && ESP_IDF_VERSION_MAJOR >= 6
+#include "psa/crypto.h"
+#else
+#include "mbedtls/sha256.h"
+#endif
 #include <string.h>
 #include <sys/param.h>
 
@@ -80,7 +90,19 @@ static esp_err_t ota_validate_image(const uint8_t *image, size_t len) {
     const uint8_t *expected_hash = image + data_len;
 
     uint8_t computed_hash[32];
-    mbedtls_sha256(image, data_len, computed_hash, 0);
+#if defined(ESP_IDF_VERSION_MAJOR) && ESP_IDF_VERSION_MAJOR >= 6
+    size_t computed_hash_len = 0;
+    if (psa_crypto_init() != PSA_SUCCESS ||
+        psa_hash_compute(PSA_ALG_SHA_256, image, data_len, computed_hash,
+                         sizeof(computed_hash),
+                         &computed_hash_len) != PSA_SUCCESS ||
+        computed_hash_len != sizeof(computed_hash)) {
+#else
+    if (mbedtls_sha256(image, data_len, computed_hash, 0) != 0) {
+#endif
+      ESP_LOGE(TAG, "SHA-256 hash computation failed");
+      return ESP_ERR_INVALID_STATE;
+    }
 
     if (memcmp(computed_hash, expected_hash, 32) != 0) {
       ESP_LOGE(TAG, "SHA-256 mismatch — firmware is corrupt");

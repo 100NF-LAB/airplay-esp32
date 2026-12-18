@@ -1,5 +1,5 @@
 #include "display.h"
-#include "rtsp_events.h"
+#include "playback_events.h"
 
 #include "u8g2.h"
 #include "u8g2_esp32_hal.h"
@@ -307,8 +307,8 @@ static uint32_t get_estimated_position(void) {
 
 static void draw_progress(u8g2_t *u8g2, int y, uint32_t pos, uint32_t dur) {
   char pos_str[8], dur_str[8];
-  rtsp_format_time_mmss(pos, pos_str, sizeof(pos_str));
-  rtsp_format_time_mmss(dur, dur_str, sizeof(dur_str));
+  playback_format_time_mmss(pos, pos_str, sizeof(pos_str));
+  playback_format_time_mmss(dur, dur_str, sizeof(dur_str));
 
   // Measure time string widths
   int pos_w = u8g2_GetUTF8Width(u8g2, pos_str);
@@ -1373,15 +1373,17 @@ static void display_note_activity(void) {
   }
 }
 
-static void on_rtsp_event(rtsp_event_t event, const rtsp_event_data_t *data,
-                          void *user_data) {
+static void on_playback_event(playback_source_t source, playback_event_t event,
+                              const playback_event_data_t *data,
+                              void *user_data) {
+  (void)source;
   (void)user_data;
   if (s_display.state == DISPLAY_STATE_FATAL) {
     return; // freeze UI until power-cycle
   }
 
   switch (event) {
-  case RTSP_EVENT_CLIENT_CONNECTED:
+  case PLAYBACK_EVENT_CONNECTED:
     set_session_state(DISPLAY_STATE_CONNECTED);
     memset(s_display.title, 0, sizeof(s_display.title));
     memset(s_display.artist, 0, sizeof(s_display.artist));
@@ -1394,14 +1396,14 @@ static void on_rtsp_event(rtsp_event_t event, const rtsp_event_data_t *data,
     display_note_activity();
     break;
 
-  case RTSP_EVENT_PLAYING:
+  case PLAYBACK_EVENT_PLAYING:
     set_session_state(DISPLAY_STATE_PLAYING);
     s_display.sync_time_us = esp_timer_get_time();
     s_display.dirty = true;
     display_note_activity();
     break;
 
-  case RTSP_EVENT_PAUSED:
+  case PLAYBACK_EVENT_PAUSED:
     // Freeze position at current estimate before pausing
     s_display.position_secs = get_estimated_position();
     s_display.sync_time_us = 0;
@@ -1410,7 +1412,7 @@ static void on_rtsp_event(rtsp_event_t event, const rtsp_event_data_t *data,
     display_note_activity();
     break;
 
-  case RTSP_EVENT_DISCONNECTED:
+  case PLAYBACK_EVENT_DISCONNECTED:
     set_session_state(DISPLAY_STATE_STANDBY);
     memset(s_display.title, 0, sizeof(s_display.title));
     memset(s_display.artist, 0, sizeof(s_display.artist));
@@ -1423,7 +1425,7 @@ static void on_rtsp_event(rtsp_event_t event, const rtsp_event_data_t *data,
     display_note_activity();
     break;
 
-  case RTSP_EVENT_METADATA:
+  case PLAYBACK_EVENT_METADATA:
     if (data) {
       // Detect a real track change so we know when position=0 is legitimate
       // (start of a new track) vs. a spurious mid-song reset from AirPlay.
@@ -1488,7 +1490,7 @@ static void on_rtsp_event(rtsp_event_t event, const rtsp_event_data_t *data,
     }
     break;
 
-  case RTSP_EVENT_VOLUME:
+  case PLAYBACK_EVENT_VOLUME:
     if (data) {
       uint8_t pct = data->volume.volume_percent;
       if (pct > 100) {
@@ -2089,8 +2091,8 @@ void display_init(void *bus) {
   // (e.g. volume) arrives that needs to wake it.
   xTaskCreate(display_task, "display", 4096, NULL, 3, &s_display_task);
 
-  // Register for RTSP events
-  rtsp_events_register(on_rtsp_event, NULL);
+  // The OLED follows the selected hardware input, including local BT media.
+  playback_events_register_per_source(on_playback_event, NULL);
 
   ESP_LOGI(TAG, "OLED display initialized");
 }

@@ -22,7 +22,7 @@ def main():
     includes = [ROOT / 'tests/airplay_identity_host', ROOT / 'tests/hostname_api_host',
                 ROOT / 'tests/hostname_host', ROOT / 'tests/bt_uart_host',
                 ROOT / 'main/services', ROOT / 'main/network', ROOT / 'main',
-                ROOT / 'main/plist', ROOT / 'main/base64', cjson]
+                ROOT / 'main/plist', ROOT / 'main/base64', ROOT / 'main/rtsp', cjson]
     with tempfile.TemporaryDirectory(prefix='airplay-identity-', dir=cache) as directory:
         directory = Path(directory)
 

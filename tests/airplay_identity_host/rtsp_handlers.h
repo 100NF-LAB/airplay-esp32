@@ -1,3 +1,3 @@
 #pragma once
-#define AIRPLAY_FEATURES_LO 0x1234
-#define AIRPLAY_FEATURES_HI 0x5678
+#include <stdint.h>
+uint64_t airplay_features(void);

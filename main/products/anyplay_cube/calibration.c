@@ -6,7 +6,7 @@
 #include "bt_output_policy.h"
 #include "night_mode.h"
 #include "settings.h"
-#include "rtsp_events.h"
+#include "playback_events.h"
 #include "rtsp_server.h"
 #include "driver/i2s_pdm.h"
 #include "esp_heap_caps.h"
@@ -58,22 +58,23 @@ static bool is_cancelled(void) {
   portEXIT_CRITICAL(&lock);
   return value;
 }
-static void rtsp_event(rtsp_event_t event, const rtsp_event_data_t *data,
-                       void *unused) {
+static void on_playback_event(playback_source_t source, playback_event_t event,
+                              const playback_event_data_t *data, void *unused) {
+  (void)source;
   (void)data;
   (void)unused;
   portENTER_CRITICAL(&lock);
-  if (event == RTSP_EVENT_CLIENT_CONNECTED || event == RTSP_EVENT_PLAYING) {
+  if (event == PLAYBACK_EVENT_CONNECTED || event == PLAYBACK_EVENT_PLAYING) {
     client_connected = true;
     if (active)
       cancelled = true;
-  } else if (event == RTSP_EVENT_DISCONNECTED) {
+  } else if (event == PLAYBACK_EVENT_DISCONNECTED) {
     client_connected = false;
   }
   portEXIT_CRITICAL(&lock);
 }
 void cube_calibration_init(void) {
-  if (rtsp_events_register(rtsp_event, NULL) != 0)
+  if (playback_events_register(on_playback_event, NULL) != 0)
     ESP_LOGE(TAG, "Could not register calibration source guard");
 }
 void cube_calibration_output_ready(bool ready) {

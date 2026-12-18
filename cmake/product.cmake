@@ -9,6 +9,41 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
 if(AIRPLAY_PRODUCT STREQUAL "generic")
     set(AIRPLAY_PROJECT_NAME "airplay2-receiver")
     set(PROJECT_VER "${UPSTREAM_VERSION}")
+    # Set by build.yml (-DFIRMWARE_BETA=ON) only for beta.yml's rolling pre-release,
+    # so a board flashed from it is identifiable as a beta build rather than a
+    # release or a plain dev build.
+    option(FIRMWARE_BETA "Tag PROJECT_VER as a beta build" OFF)
+    if(FIRMWARE_BETA)
+        set(PROJECT_VER "${PROJECT_VER}-beta")
+    endif()
+
+    find_package(Git QUIET)
+    if(GIT_EXECUTABLE)
+        # Reconfigure (and thus re-run these commands) whenever HEAD or the index
+        # changes, so switching branches/commits or staging a change picks up a
+        # fresh hash/dirty state without a full clean build.
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+                     "${CMAKE_SOURCE_DIR}/.git/HEAD" "${CMAKE_SOURCE_DIR}/.git/index")
+        execute_process(
+            COMMAND ${GIT_EXECUTABLE} rev-parse --short HEAD
+            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+            OUTPUT_VARIABLE GIT_HASH
+            OUTPUT_STRIP_TRAILING_WHITESPACE
+            ERROR_QUIET
+            RESULT_VARIABLE GIT_HASH_RESULT)
+        if(GIT_HASH_RESULT EQUAL 0 AND GIT_HASH)
+            set(PROJECT_VER "${PROJECT_VER}-g${GIT_HASH}")
+            execute_process(
+                COMMAND ${GIT_EXECUTABLE} status --porcelain
+                WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+                OUTPUT_VARIABLE GIT_DIRTY
+                OUTPUT_STRIP_TRAILING_WHITESPACE
+                ERROR_QUIET)
+            if(GIT_DIRTY)
+                set(PROJECT_VER "${PROJECT_VER}-dirty")
+            endif()
+        endif()
+    endif()
 elseif(AIRPLAY_PRODUCT STREQUAL "anyplay-cube" OR AIRPLAY_PRODUCT STREQUAL "dspbox-pro")
     include($ENV{IDF_PATH}/tools/cmake/version.cmake)
     if(NOT "${IDF_VERSION_MAJOR}.${IDF_VERSION_MINOR}.${IDF_VERSION_PATCH}" STREQUAL "5.5.5")

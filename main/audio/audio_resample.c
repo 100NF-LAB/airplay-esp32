@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 airplay-esp32 contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 #include "audio_resample.h"
 
 #include "sdkconfig.h"
@@ -7,6 +10,7 @@
 
 #include "resampler.h"
 
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include <stdlib.h>
 
@@ -33,18 +37,28 @@ static float *float_out;
 static size_t float_in_cap; /* in samples (frames * channels) */
 static size_t float_out_cap;
 
+/* Keep the conversion buffers in internal RAM when possible. The playback
+ * core streams them twice per block, and PSRAM can cost a refill deadline. */
+static float *alloc_float_buf(size_t samples) {
+  size_t bytes = samples * sizeof(float);
+  float *buf = heap_caps_malloc(bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  return buf ? buf : malloc(bytes);
+}
+
 static bool ensure_float_bufs(size_t in_samples, size_t out_samples) {
   if (in_samples > float_in_cap) {
-    float *next = realloc(float_in, in_samples * sizeof(float));
+    float *next = alloc_float_buf(in_samples);
     if (!next)
       return false;
+    free(float_in);
     float_in = next;
     float_in_cap = in_samples;
   }
   if (out_samples > float_out_cap) {
-    float *next = realloc(float_out, out_samples * sizeof(float));
+    float *next = alloc_float_buf(out_samples);
     if (!next)
       return false;
+    free(float_out);
     float_out = next;
     float_out_cap = out_samples;
   }

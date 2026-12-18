@@ -1,5 +1,5 @@
 # AirPlay 2 Receiver for ESP32
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.22.1)
 
 # Product identity and defaults are selected before ESP-IDF configures Kconfig.
 include(cmake/product.cmake)
@@ -55,12 +55,11 @@ endif()
 set(EXTRA_COMPONENT_DIRS "${CMAKE_SOURCE_DIR}/components")
 
 include($ENV{IDF_PATH}/tools/cmake/version.cmake)
-if(IDF_VERSION_MAJOR LESS 5 OR (IDF_VERSION_MAJOR EQUAL 5 AND IDF_VERSION_MINOR LESS 5))
-    message(WARNING
-        "ESP-IDF ${IDF_VERSION_MAJOR}.${IDF_VERSION_MINOR}.${IDF_VERSION_PATCH} detected. "
-        "This project is developed and tested against ESP-IDF >= 5.5. "
-        "Older versions may require workarounds (e.g. for hosted-WiFi Kconfig symbols on ESP32-P4). "
-        "Please upgrade with: cd $ENV{IDF_PATH} && git fetch && git checkout v5.5.2 && ./install.sh")
+if(AIRPLAY_PRODUCT STREQUAL "generic" AND (IDF_VERSION_MAJOR LESS 6 OR
+   (IDF_VERSION_MAJOR EQUAL 6 AND IDF_VERSION_MINOR LESS 1)))
+    message(FATAL_ERROR
+        "ESP-IDF 6.1 or newer is required; found "
+        "${IDF_VERSION_MAJOR}.${IDF_VERSION_MINOR}.${IDF_VERSION_PATCH}.")
 endif()
 
 # Board configs live in config/, so ESP-IDF no longer finds sdkconfig.defaults
@@ -72,6 +71,15 @@ if(NOT SDKCONFIG_DEFAULTS AND NOT DEFINED ENV{SDKCONFIG_DEFAULTS})
 endif()
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+if(AIRPLAY_PRODUCT STREQUAL "generic")
+    # Targets use different dependencies. Keep the product lock on IDF 5.5.5.
+    set(generic_lock "${CMAKE_SOURCE_DIR}/config/dependencies.${IDF_TARGET}.lock")
+    if(EXISTS "${generic_lock}")
+        idf_build_set_property(DEPENDENCIES_LOCK "${generic_lock}")
+    else()
+        idf_build_set_property(DEPENDENCIES_LOCK "${CMAKE_BINARY_DIR}/dependencies.lock")
+    endif()
+endif()
 project(${AIRPLAY_PROJECT_NAME} VERSION ${PROJECT_VER})
 
 include(cmake/product_validate.cmake)
@@ -99,7 +107,26 @@ include(cmake/fix_usb_device_uac_platformio.cmake)
 #   - components/display/     (ST7789 background image)
 # Flash firmware + SPIFFS together with: idf.py build flash
 if(AIRPLAY_PRODUCT STREQUAL "generic")
-    spiffs_create_partition_image(storage "${CMAKE_SOURCE_DIR}/data" FLASH_IN_PROJECT)
+    # data/ is staged through a script that gzips the pages first: raw, the web UI
+    # alone overflows the 188 KB SPIFFS partition on a 4 MB board.
+    set(spiffs_image_dir "${CMAKE_BINARY_DIR}/spiffs_image")
+    set(spiffs_stage_args --www "${CMAKE_SOURCE_DIR}/generic-data/www")
+    # Both DAC drivers keep their DSP images in hf/, so each build carries only the
+    # family it can actually load.
+    if(NOT CONFIG_DAC_TAS57XX)
+      list(APPEND spiffs_stage_args --exclude "hf/base-hf*.bin"
+           --exclude "hf/tas57xx_fw*.bin")
+    endif()
+    if(NOT CONFIG_DAC_TAS58XX)
+      list(APPEND spiffs_stage_args --exclude "hf/tas5825m_fw*.bin")
+    endif()
+    add_custom_target(
+      spiffs_image_stage ALL
+      COMMAND ${PYTHON} "${CMAKE_SOURCE_DIR}/scripts/gen_spiffs_image.py"
+              ${spiffs_stage_args} "${CMAKE_SOURCE_DIR}/data" "${spiffs_image_dir}"
+      VERBATIM)
+    spiffs_create_partition_image(storage "${spiffs_image_dir}" FLASH_IN_PROJECT
+                                  DEPENDS spiffs_image_stage)
 else()
     # Staging is build-local and refreshed before every SPIFFS image generation.
     set(_product_data "${CMAKE_BINARY_DIR}/product-data")

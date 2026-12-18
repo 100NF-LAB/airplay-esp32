@@ -71,7 +71,7 @@ static size_t bplist(uint8_t *out, const char *title, const char *artist,
 }
 
 int main(void) {
-  rtsp_metadata_t meta = {0};
+  playback_metadata_t meta = {0};
   rtsp_metadata_fields_t fields = {0};
   uint8_t bytes[512], nested[512];
 

@@ -10,6 +10,23 @@ static unsigned hostname_sets, updates;
 static int fail_update;
 static const char *friendly = "\xf0\x9f\xaa\xab Room";
 static const char *appearance = "AudioAccessory5,1";
+const esp_app_desc_t *esp_app_get_description(void) {
+  static const esp_app_desc_t app = {.version = "0.1.0"};
+  return &app;
+}
+bool settings_airplay_v1(void) {
+#ifdef CONFIG_AIRPLAY_FORCE_V1
+  return true;
+#else
+  return false;
+#endif
+}
+uint16_t airplay_rtsp_port(void) {
+  return settings_airplay_v1() ? 5000 : 7000;
+}
+uint64_t airplay_features(void) {
+  return UINT64_C(0x567800001234);
+}
 const char *esp_err_to_name(esp_err_t err) {
   (void)err;
   return "TEST";
@@ -58,7 +75,7 @@ esp_err_t mdns_service_add(const char *name, const char *service,
                            const char *proto, uint16_t port,
                            mdns_txt_item_t *txt, size_t count) {
   (void)proto;
-  assert(port == 80 || port == 7000);
+  assert(port == (!strcmp(service, "_http") ? 80 : airplay_rtsp_port()));
   char *destination = !strcmp(service, "_http")      ? http_name
                       : !strcmp(service, "_airplay") ? airplay_name
                                                      : raop_name;
@@ -105,6 +122,8 @@ int main(void) {
   assert(!strcmp(raop_model, appearance));
 #ifndef CONFIG_AIRPLAY_FORCE_V1
   assert(!strcmp(airplay_name, friendly) && !strcmp(airplay_model, appearance));
+#else
+  assert(!airplay_name[0] && !airplay_model[0]);
 #endif
   appearance = "Macmini9,1";
   assert(mdns_airplay_update_identity("New Room", friendly, appearance) ==
