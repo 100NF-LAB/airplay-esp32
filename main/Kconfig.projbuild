@@ -13,6 +13,20 @@ menu "Airplay ESP Configuration"
             depends on IDF_TARGET_ESP32S3
     endchoice
 
+    menu "Cube cloud and manufacturing"
+        depends on PRODUCT_ANYPLAY_CUBE
+        config ANYPLAY_PRODUCTION
+            bool "Production authorization and irreversible security profile"
+            default n
+        config ANYPLAY_SECURITY_TEST
+            bool "Dedicated security test board"
+            depends on !ANYPLAY_PRODUCTION
+            default n
+        config ANYPLAY_CLOUD_URL
+            string "Cloud HTTPS origin"
+            default "https://connect.100nf.top"
+    endmenu
+
     menu "External Bluetooth audio transmitter"
         config BT_UART_ENABLED
             bool "Control external ESP32 A2DP transmitter over UART"

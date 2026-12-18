@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+void led_set_authorization_fault(bool enabled);
 
 typedef enum {
   LED_OFF,

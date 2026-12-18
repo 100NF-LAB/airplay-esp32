@@ -1,0 +1,2 @@
+# Isolated host tooling only; installed ESP-IDF Python includes this dependency.
+cryptography>=44.0.3,<47

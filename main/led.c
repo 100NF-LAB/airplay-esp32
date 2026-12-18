@@ -39,6 +39,10 @@ static const char *TAG = "led";
 // Loaded from NVS in led_init(); updated by led_set_brightness().
 static uint8_t s_brightness = CONFIG_LED_STATUS_BRIGHTNESS;
 static uint8_t s_user_brightness = CONFIG_LED_STATUS_BRIGHTNESS;
+static bool s_authorization_fault;
+void led_set_authorization_fault(bool enabled) {
+  __atomic_store_n(&s_authorization_fault, enabled, __ATOMIC_RELEASE);
+}
 static uint8_t s_runtime_limit = 100;
 static bool s_initialized;
 static bool s_led_power_save = false;
@@ -442,6 +446,13 @@ static void cube_rgb_refresh(const cube_indicator_state_t *state) {
     for (unsigned i = 0; i < 4; ++i)
       led_strip_set_pixel(s_rgb_strip, i + 1, enabled ? colors[i].r : 0,
                           enabled ? colors[i].g : 0, enabled ? colors[i].b : 0);
+    if (__atomic_load_n(&s_authorization_fault, __ATOMIC_ACQUIRE)) {
+      uint8_t red = now % 1000000 < 500000 ? 26 : 0;
+      for (unsigned i = 0; i < 5; ++i)
+        if (i != 2) led_strip_set_pixel(s_rgb_strip, i, red, 0, 0);
+      hsv = false;
+      logo = (cube_rgb_t){red, 0, 0};
+    }
     if (recovery != LED_RECOVERY_OFF) {
       /* Deliberate raw PWM: physical recovery remains visible even at 0%,
        * during power-save/night mode or with all lights disabled. */

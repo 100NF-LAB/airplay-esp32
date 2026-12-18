@@ -231,6 +231,26 @@ def parser():
     result.add_argument("--idf-tools-path", type=Path, help="Espressif 工具安装目录")
     result.add_argument("--list-ports", action="store_true", help="列出串口，不打开设备")
     result.add_argument("--dry-run", action="store_true", help="仅显示选择和命令，不编译或连接设备")
+    result.add_argument("--target", choices=("s3", "wroom", "pair"), help="芯片选择；pair 最多一片 S3 与一片原始 ESP32")
+    result.add_argument("--security-profile", choices=("development", "security-test", "production"), default="development",
+                        help="development/security-test 默认不烧 eFuse；production 或显式硬件安全选项首次启动会不可逆写入")
+    result.add_argument("--flash-encryption", choices=("off", "development", "release"), help="security-test 可独立启用；production 固定 release")
+    result.add_argument("--secure-boot", choices=("off", "v2"), help="security-test 可独立启用；production 固定 v2")
+    result.add_argument("--auto-detect", action="store_true", help="通过 ROM 只读识别芯片/MAC；多片同类拒绝自动选择")
+    result.add_argument("--s3-port", help="明确指定 S3 端口")
+    result.add_argument("--wroom-port", help="明确指定原始 ESP32 端口")
+    result.add_argument("--signing-key", type=Path, help="仓库外 RSA-3072 Secure Boot 签名私钥")
+    result.add_argument("--firmware-public-key", type=Path, help="制造镜像验签用 RSA-3072 公钥")
+    result.add_argument("--security-allowlist", type=Path, help='JSON 文件 {"macs":["aa:bb:cc:dd:ee:ff"]}')
+    result.add_argument("--confirm-security", help="必须精确输入 SECURE 后按 S3/WROOM 顺序列出允许的 MAC")
+    result.add_argument("--job", type=Path, help="仓库外私密制造任务 JSON；失败后使用同一文件恢复")
+    result.add_argument("--cloud-url", help="仅内网管理员/制造服务 API 地址")
+    result.add_argument("--cloud-token-env", default="CONNECT_PROVISION_TOKEN", help="受限制造 Token 所在环境变量名")
+    result.add_argument("--cloud-public-key", type=Path, help="P-256 云租约验证公钥")
+    result.add_argument("--s3-manifest", type=Path, help="明确指定 S3 制造产物清单")
+    result.add_argument("--wroom-manifest", type=Path, help="明确指定 ESP32 制造产物清单")
+    result.add_argument("--wroom-repo", type=Path, default=ROOT.parent / "esp32-a2dp-source")
+    result.add_argument("--wroom-idf-registry", type=Path, default=Path("C:/Espressif/tools/eim_idf.json"))
     return result
 
 
@@ -249,6 +269,25 @@ def main(argv=None):
         cli.error("请同时指定 --product 与 --action，或使用 --interactive。")
     command = None
     try:
+        if args.target or args.security_profile != "development" or args.auto_detect or args.flash_encryption or args.secure_boot:
+            if use_menu or not args.product or not args.action:
+                raise ValueError("双板/量产入口请显式指定 --product、--action、--target")
+            if args.action == "flash" and args.fresh:
+                raise ValueError("--fresh 只能用于 build 或 build-flash。")
+            if args.job and args.job.resolve().is_relative_to(ROOT):
+                raise ValueError("制造任务包含逐片私钥，请将 --job 放在 Git 仓库外。")
+            for value in (args.s3_port, args.wroom_port, args.port):
+                if value:
+                    valid_port(value)
+            import manufacturing
+            if not args.dry_run:
+                import importlib.util
+                if importlib.util.find_spec("cryptography") is None:
+                    chain = manufacturing.prepare_wroom(args, sys.modules[__name__]) if args.target == "wroom" else prepare_toolchain(args)
+                    invoke([chain.python, Path(__file__).resolve(), *arguments], chain.env)
+                    return 0
+            manufacturing.run(args, sys.modules[__name__])
+            return 0
         if args.port:
             args.port = valid_port(args.port)
         if not use_menu and args.action in ("flash", "build-flash") and not args.port:

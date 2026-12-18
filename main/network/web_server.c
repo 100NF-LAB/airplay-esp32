@@ -33,6 +33,7 @@
 #include "name_follow_api.h"
 #include "software_eq_api.h"
 #include "calibration.h"
+#include "connect_service.h"
 #endif
 #ifdef CONFIG_ANYPLAY_CUBE_USB_HOST
 #include "output_route_api.h"
@@ -112,6 +113,11 @@ static esp_err_t serve_spiffs_file(httpd_req_t *req, const char *path,
 static esp_err_t root_handler(httpd_req_t *req) {
   return serve_spiffs_file(req, "/spiffs/www/index.html", "text/html");
 }
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+static esp_err_t connect_page_handler(httpd_req_t *req) {
+  return serve_spiffs_file(req, "/spiffs/www/connect.html", "text/html");
+}
+#endif
 
 static esp_err_t favicon_handler(httpd_req_t *req) {
   httpd_resp_set_status(req, "204 No Content");
@@ -2254,6 +2260,7 @@ esp_err_t web_server_start(uint16_t port) {
   config.max_uri_handlers += 2;  // name follow get/post
   config.max_uri_handlers += 5;  // software EQ page/JS/CSS/API
   config.max_uri_handlers += 2;  // asynchronous acoustic calibration
+  config.max_uri_handlers += 8;  // cloud routes and local activation/OTA page
 #endif
 #ifdef CONFIG_ANYPLAY_CUBE_USB_HOST
   config.max_uri_handlers += 2; // output API GET/POST
@@ -2287,6 +2294,12 @@ esp_err_t web_server_start(uint16_t port) {
   static const httpd_uri_t root_uri = {
       .uri = "/", .method = HTTP_GET, .handler = root_handler};
   httpd_register_uri_handler(s_server, &root_uri);
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+  ESP_ERROR_CHECK(connect_service_register(s_server));
+  static const httpd_uri_t connect_page = {
+      .uri = "/connect", .method = HTTP_GET, .handler = connect_page_handler};
+  ESP_ERROR_CHECK(httpd_register_uri_handler(s_server, &connect_page));
+#endif
 
   static const httpd_uri_t lang_js_uri = {
       .uri = "/lang.js", .method = HTTP_GET, .handler = lang_js_handler};

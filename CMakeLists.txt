@@ -4,6 +4,53 @@ cmake_minimum_required(VERSION 3.16)
 # Product identity and defaults are selected before ESP-IDF configures Kconfig.
 include(cmake/product.cmake)
 
+set(ANYPLAY_SECURITY_PROFILE "development" CACHE STRING "development, security-test, production")
+set(ANYPLAY_FLASH_ENCRYPTION "default" CACHE STRING "default, off, development, release")
+set(ANYPLAY_SECURE_BOOT "default" CACHE STRING "default, off, v2")
+if(AIRPLAY_PRODUCT STREQUAL "anyplay-cube")
+    if(NOT ANYPLAY_SECURITY_PROFILE MATCHES "^(development|security-test|production)$")
+        message(FATAL_ERROR "Unknown ANYPLAY_SECURITY_PROFILE")
+    endif()
+    list(APPEND SDKCONFIG_DEFAULTS
+        "${CMAKE_SOURCE_DIR}/products/anyplay-cube/security/${ANYPLAY_SECURITY_PROFILE}.defaults")
+    if(NOT ANYPLAY_FLASH_ENCRYPTION MATCHES "^(default|off|development|release)$" OR
+       NOT ANYPLAY_SECURE_BOOT MATCHES "^(default|off|v2)$")
+        message(FATAL_ERROR "Invalid explicit security option")
+    endif()
+    if(ANYPLAY_SECURITY_PROFILE STREQUAL "development" AND
+       (ANYPLAY_FLASH_ENCRYPTION MATCHES "^(development|release)$" OR ANYPLAY_SECURE_BOOT STREQUAL "v2"))
+        message(FATAL_ERROR "Use security-test for explicit hardware security options")
+    endif()
+    if(ANYPLAY_SECURITY_PROFILE STREQUAL "production" AND
+       (ANYPLAY_FLASH_ENCRYPTION MATCHES "^(off|development)$" OR ANYPLAY_SECURE_BOOT STREQUAL "off"))
+        message(FATAL_ERROR "Production requires release encryption and Secure Boot V2")
+    endif()
+    if(ANYPLAY_SECURITY_PROFILE STREQUAL "security-test")
+        set(_security_overrides "")
+        if(ANYPLAY_SECURE_BOOT STREQUAL "v2")
+            string(APPEND _security_overrides "CONFIG_SECURE_BOOT=y\nCONFIG_SECURE_BOOT_V2_ENABLED=y\nCONFIG_SECURE_BOOT_BUILD_SIGNED_BINARIES=y\n")
+        endif()
+        if(ANYPLAY_FLASH_ENCRYPTION STREQUAL "development")
+            string(APPEND _security_overrides "CONFIG_SECURE_FLASH_ENC_ENABLED=y\nCONFIG_SECURE_FLASH_ENCRYPTION_MODE_DEVELOPMENT=y\nCONFIG_SECURE_INSECURE_ALLOW_DL_MODE=y\nCONFIG_NVS_ENCRYPTION=y\n")
+        elseif(ANYPLAY_FLASH_ENCRYPTION STREQUAL "release")
+            string(APPEND _security_overrides "CONFIG_SECURE_FLASH_ENC_ENABLED=y\nCONFIG_SECURE_FLASH_ENCRYPTION_MODE_RELEASE=y\nCONFIG_SECURE_DISABLE_ROM_DL_MODE=y\nCONFIG_NVS_ENCRYPTION=y\n")
+        endif()
+        file(WRITE "${CMAKE_BINARY_DIR}/security-options.defaults" "${_security_overrides}")
+        list(APPEND SDKCONFIG_DEFAULTS "${CMAKE_BINARY_DIR}/security-options.defaults")
+    endif()
+    if(ANYPLAY_SECURITY_PROFILE STREQUAL "production" OR ANYPLAY_SECURE_BOOT STREQUAL "v2")
+        if(NOT ANYPLAY_SIGNING_KEY OR NOT IS_ABSOLUTE "${ANYPLAY_SIGNING_KEY}" OR NOT EXISTS "${ANYPLAY_SIGNING_KEY}")
+            message(FATAL_ERROR "Security builds require external absolute ANYPLAY_SIGNING_KEY (RSA-3072)")
+        endif()
+        # Generated only in the isolated build directory; never copy the private key.
+        file(WRITE "${CMAKE_BINARY_DIR}/security-key.defaults"
+            "CONFIG_SECURE_BOOT_SIGNING_KEY=\"${ANYPLAY_SIGNING_KEY}\"\n")
+        list(APPEND SDKCONFIG_DEFAULTS "${CMAKE_BINARY_DIR}/security-key.defaults")
+    endif()
+elseif(NOT ANYPLAY_SECURITY_PROFILE STREQUAL "development")
+    message(FATAL_ERROR "Production provisioning currently applies only to ANYPLAY Cube")
+endif()
+
 # Add components directory
 set(EXTRA_COMPONENT_DIRS "${CMAKE_SOURCE_DIR}/components")
 
@@ -28,6 +75,21 @@ include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(${AIRPLAY_PROJECT_NAME} VERSION ${PROJECT_VER})
 
 include(cmake/product_validate.cmake)
+
+if(AIRPLAY_PRODUCT STREQUAL "anyplay-cube")
+    if(ANYPLAY_SECURITY_PROFILE STREQUAL "development")
+        if(CONFIG_SECURE_BOOT OR CONFIG_SECURE_FLASH_ENC_ENABLED OR CONFIG_SECURE_DISABLE_ROM_DL_MODE OR
+           CONFIG_SECURE_ENABLE_SECURE_ROM_DL_MODE OR CONFIG_ANYPLAY_PRODUCTION OR CONFIG_ANYPLAY_SECURITY_TEST)
+            message(FATAL_ERROR "Development sdkconfig contains automatic eFuse/security effects; rebuild --fresh")
+        endif()
+    else()
+        if(ANYPLAY_SECURITY_PROFILE STREQUAL "production" AND
+           (NOT CONFIG_ANYPLAY_PRODUCTION OR NOT CONFIG_SECURE_BOOT_V2_ENABLED OR NOT CONFIG_SECURE_FLASH_ENCRYPTION_MODE_RELEASE OR
+            NOT CONFIG_SECURE_DISABLE_ROM_DL_MODE OR CONFIG_SECURE_BOOT_ALLOW_JTAG OR CONFIG_SECURE_BOOT_INSECURE))
+            message(FATAL_ERROR "Production security configuration mismatch")
+        endif()
+    endif()
+endif()
 
 include(cmake/fix_usb_device_uac_platformio.cmake)
 

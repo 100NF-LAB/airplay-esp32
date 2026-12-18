@@ -5,6 +5,7 @@
 #ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
 #include "button.h"
 #include "indicators.h"
+#include "connect_service.h"
 #endif
 #if defined(CONFIG_PRODUCT_ANYPLAY_CUBE) || defined(CONFIG_PRODUCT_DSPBOX_PRO)
 #include "device_time.h"
@@ -425,6 +426,9 @@ void app_main(void) {
   // Start services that work on any interface
   web_server_start(80);
   mdns_network_init(80);
+#ifdef CONFIG_PRODUCT_ANYPLAY_CUBE
+  ESP_ERROR_CHECK(connect_service_start());
+#endif
   task_create_spiram(network_monitor_task, "net_mon", 4096, NULL, 5, NULL,
                      NULL);
 

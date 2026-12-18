@@ -7,6 +7,7 @@
 #include "software_eq.h"
 #include "calibration.h"
 #include "driver/gpio.h"
+#include "connect_service.h"
 #endif
 #ifdef CONFIG_ANYPLAY_CUBE_USB_HOST
 #include "output_route.h"
@@ -40,6 +41,9 @@ esp_err_t product_runtime_init(void) {
   if (err != ESP_OK)
     return err;
   err = name_follow_init();
+  if (err != ESP_OK)
+    return err;
+  err = connect_service_init();
   return err == ESP_OK ? bt_uart_init() : err;
 #else
   return ESP_OK;
@@ -115,6 +119,8 @@ void product_output_progress(uint32_t sample_rate, uint8_t slot_bits) {
 }
 int32_t product_output_gain_q15(int32_t normal_q15) {
 #if defined(CONFIG_PRODUCT_ANYPLAY_CUBE)
+  if (!connect_service_authorized())
+    return 0;
 #ifdef CONFIG_ANYPLAY_CUBE_USB_HOST
   if (output_route_is_transitioning())
     return 0;

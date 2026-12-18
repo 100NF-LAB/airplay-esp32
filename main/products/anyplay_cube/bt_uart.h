@@ -39,3 +39,7 @@ void bt_uart_output_progress(uint32_t sample_rate, uint8_t slot_bits);
 /* Route gate stops media without disconnecting the paired Bluetooth speaker. */
 void bt_uart_set_output_enabled(bool enabled);
 bool bt_uart_output_quiet(void);
+/* Background cloud/update worker only: HTTP handlers must never call this. */
+esp_err_t bt_uart_cloud_call(const char *action, const cJSON *args,
+                              cJSON **result, uint32_t timeout_ms);
+void bt_uart_set_maintenance(bool enabled);

@@ -149,6 +149,8 @@ static char reconnect_peer[18];
 static cache_t caches[SECTION_COUNT], active_config, volume_cache;
 static cache_t track_cache;
 static cache_t battery_cache;
+static cache_t hello_cache;
+static bool cloud_maintenance;
 static bool has_battery;
 static bool has_factory_reset, factory_resetting;
 static uint32_t factory_host;
@@ -930,6 +932,7 @@ static void hello_response(request_t *r, const cJSON *data, const char *token) {
     inhibit[0] = 0;
   }
   online = true;
+  cache_set(&hello_cache, data);
   ready = cJSON_IsTrue(field(data, "ready"));
   strlcpy(protocol, str(data, "protocol"), sizeof(protocol));
   next_id = num(data, "next_id");
@@ -1294,6 +1297,11 @@ static void process_intent(intent_t *intent) {
         (config_flow_t){.active = true, .host = intent->host, .settings = args};
     host_state(intent->host, "accepted", NULL, NULL);
     begin_handover();
+    return;
+  }
+  /* Authentication and application OTA must work before Bluetooth is ready. */
+  if (online && (!strncmp(action, "cloud.", 6) || !strncmp(action, "ota.", 4))) {
+    send_request(make_request(action, args, NORMAL, 0, intent->host));
     return;
   }
   if (!online || !ready || boot_sync) {
@@ -1779,7 +1787,7 @@ static void coordinator(void *unused) {
         }
         if (!dispatched && !factory_resetting && ready && reconnect_host)
           dispatched = reconnect_step();
-        if (!dispatched && !factory_resetting && ready) {
+        if (!dispatched && !factory_resetting && ready && !cloud_maintenance) {
           if (!__atomic_load_n(&output_enabled, __ATOMIC_ACQUIRE) &&
               stream_active() && !request_exists("stream.stop") &&
               !request_exists("stream.start")) {
@@ -2157,6 +2165,15 @@ esp_err_t bt_uart_submit(const char *action, const cJSON *args, uint32_t *id) {
                                  "reconnect_last",
                                  "keep_awake.toggle",
                                  "system.factory_reset",
+                                 "cloud.proof",
+                                 "cloud.time",
+                                 "cloud.authorize",
+                                 "cloud.status",
+                                 "ota.begin",
+                                 "ota.write",
+                                 "ota.end",
+                                 "ota.status",
+                                 "ota.abort",
                                  "retry",
                                  NULL};
   bool found = false;
@@ -2384,6 +2401,8 @@ cJSON *bt_uart_get_cache(const char *kind, const char *key) {
         j = cache_envelope(&caches[i]);
         break;
       }
+  } else if (!strcmp(kind, "hello")) {
+    j = hello_cache.data ? cJSON_Duplicate(hello_cache.data, true) : NULL;
   } else if (!strcmp(kind, "operation") && key) {
     char *end;
     unsigned long id = strtoul(key, &end, 10);
@@ -2404,7 +2423,41 @@ cJSON *bt_uart_get_cache(const char *kind, const char *key) {
   return j;
 }
 
+void bt_uart_set_maintenance(bool value) {
+  __atomic_store_n(&cloud_maintenance, value, __ATOMIC_RELEASE);
+}
+esp_err_t bt_uart_cloud_call(const char *action, const cJSON *args,
+                              cJSON **result, uint32_t timeout_ms) {
+  if (!result || (strncmp(action, "cloud.", 6) && strncmp(action, "ota.", 4)))
+    return ESP_ERR_INVALID_ARG;
+  *result = NULL;
+  uint32_t id;
+  esp_err_t err = bt_uart_submit(action, args, &id);
+  if (err != ESP_OK) return err;
+  char key[16];
+  snprintf(key, sizeof(key), "%" PRIu32, id);
+  uint64_t until = now_ms() + timeout_ms;
+  while (now_ms() < until) {
+    cJSON *op = bt_uart_get_cache("operation", key);
+    if (op && !strcmp(str(op, "state"), "done")) {
+      *result = cJSON_Duplicate(field(op, "result"), true);
+      cJSON_Delete(op);
+      return ESP_OK;
+    }
+    bool failed = op && !strcmp(str(op, "state"), "failed");
+    cJSON_Delete(op);
+    if (failed) return ESP_FAIL;
+    vTaskDelay(pdMS_TO_TICKS(20));
+  }
+  return ESP_ERR_TIMEOUT;
+}
 #else
+void bt_uart_set_maintenance(bool enabled) { (void)enabled; }
+esp_err_t bt_uart_cloud_call(const char *action, const cJSON *args,
+                              cJSON **result, uint32_t timeout_ms) {
+  (void)action; (void)args; (void)result; (void)timeout_ms;
+  return ESP_ERR_NOT_SUPPORTED;
+}
 esp_err_t bt_uart_init(void) {
   return ESP_OK;
 }

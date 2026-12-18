@@ -18,6 +18,10 @@ import subprocess
 import sys
 from datetime import datetime, timezone
 
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+import production
+
 ROOT = Path(__file__).resolve().parents[1]
 PRODUCTS = {"anyplay-cube": "ANYPLAY Cube", "dspbox-pro": "DSPBOX Pro"}
 IDF_VERSION = "5.5.5"
@@ -47,8 +51,9 @@ def product_version(product):
     return version
 
 
-def build_dir(product):
-    return ROOT / "build" / "products" / product
+def build_dir(product, profile="development"):
+    base = ROOT / "build" / "products" / product
+    return base if profile == "development" else base / profile
 
 
 def remove_generated(path, parent):
@@ -127,23 +132,51 @@ def stage_assets(product, destination):
     })
 
 
-def build(product, fresh=False):
+def build(product, fresh=False, profile="development", signing_key=None, flash_encryption=None, secure_boot=None):
+    if profile not in production.PROFILES or (product != "anyplay-cube" and profile != "development"):
+        raise ValueError("Unsupported product/security profile")
+    if profile == "development" and (flash_encryption not in (None, "off") or secure_boot not in (None, "off")):
+        raise ValueError("Development cannot enable hardware security; select security-test")
+    if profile == "production" and (flash_encryption not in (None, "release") or secure_boot not in (None, "v2")):
+        raise ValueError("Production requires release encryption and Secure Boot V2")
+    if profile == "production" or secure_boot == "v2":
+        if not signing_key or not Path(signing_key).is_file():
+            raise ValueError("Security build requires an external RSA-3072 --signing-key")
+        key = production.private_key(Path(signing_key).read_bytes())
+        if not isinstance(key, production.crypto()[4].RSAPrivateKey) or key.key_size != 3072:
+            raise ValueError("Secure Boot V2 signing key must be RSA-3072")
+        if Path(signing_key).resolve().is_relative_to(ROOT):
+            raise ValueError("Keep signing private keys outside the repository")
     idf_py = idf_tool()
-    directory = build_dir(product)
+    directory = build_dir(product, profile)
     if fresh:
         remove_generated(directory, ROOT / "build" / "products")
     directory.mkdir(parents=True, exist_ok=True)
     # Invalidate the old completion marker even when a new build fails early.
     (directory / "product-build.json").unlink(missing_ok=True)
     before = source_snapshot()
-    run([sys.executable, idf_py, "-B", directory, "-D", f"AIRPLAY_PRODUCT={product}",
-         "-D", "IDF_TARGET=esp32s3", "-D", f"SDKCONFIG={directory / 'sdkconfig'}", "build"])
+    command = [sys.executable, idf_py, "-B", directory, "-D", f"AIRPLAY_PRODUCT={product}",
+               "-D", "IDF_TARGET=esp32s3", "-D", f"SDKCONFIG={directory / 'sdkconfig'}",
+               "-D", f"ANYPLAY_SECURITY_PROFILE={profile}"]
+    command += ["-D", f"ANYPLAY_FLASH_ENCRYPTION={flash_encryption or 'default'}",
+                "-D", f"ANYPLAY_SECURE_BOOT={secure_boot or 'default'}"]
+    if signing_key:
+        command += ["-D", f"ANYPLAY_SIGNING_KEY={Path(signing_key).resolve().as_posix()}"]
+    run(command + ["build"])
     after = source_snapshot()
     if before != after:
         raise ValueError("Sources or dependency lock changed during build; review changes and rebuild")
-    segments = flash_segments(product)
+    security = production.validate_profile(profile, (directory / "sdkconfig").read_text(encoding="utf-8"))
+    expected_sb = secure_boot == "v2" if secure_boot is not None else profile == "production"
+    expected_fe = flash_encryption != "off" if flash_encryption is not None else profile == "production"
+    if security["secure_boot"] != expected_sb:
+        raise ValueError("Reused sdkconfig disagrees with --secure-boot; rebuild --fresh")
+    if security["flash_encryption"] != expected_fe:
+        raise ValueError("Reused sdkconfig disagrees with --flash-encryption; rebuild --fresh")
+    segments = flash_segments(product, profile)
     write_json(directory / "product-build.json", {
         "product_id": product, "product_version": product_version(product),
+        "security_profile": profile, "security": security,
         "webui_schema": 3,
         "upstream_version": (ROOT / "version.txt").read_text().strip(),
         "idf_version": IDF_VERSION, "source": after,
@@ -183,7 +216,7 @@ def validate_flash_segments(segments):
         previous_end = end
 
 
-def validate_partition_table(path):
+def validate_partition_table(path, profile="development"):
     expected = {
         "nvs": (1, 2, 0x9000, 0x10000),
         "otadata": (1, 0, 0x19000, 0x2000),
@@ -193,16 +226,25 @@ def validate_partition_table(path):
         "ota_1": (0, 0x11, 0x320000, 0x300000),
         "storage": (1, 0x82, 0x620000, 0x1E0000),
     }
-    actual = {}
+    actual, actual_flags = {}, {}
     raw = Path(path).read_bytes()
     for position in range(0, len(raw) - 31, 32):
         magic, kind, subtype, offset, size, label, flags = struct.unpack_from("<HBBII16sI", raw, position)
         if magic != 0x50AA:
             break
         name = label.split(b"\0", 1)[0].decode("ascii")
-        if name in actual or flags != 0:
+        allowed_flags = 1 if name in ("nvs_key", "factory_id", "ota_cache") else 0
+        if name in actual or flags & ~allowed_flags:
             raise ValueError("Unexpected duplicate or encrypted product partition")
         actual[name] = (kind, subtype, offset, size)
+        actual_flags[name] = flags
+    if "factory_id" in actual or "ota_cache" in actual:
+        expected.update({"factory_id": (1, 0x40, 0x800000, 0x10000),
+                         "ota_cache": (1, 0x41, 0x810000, 0x600000)})
+    elif profile != "development":
+        raise ValueError("Security build requires separate factory identity and encrypted OTA cache")
+    if profile != "development" and any(actual_flags.get(name) != 1 for name in ("nvs_key", "factory_id", "ota_cache")):
+        raise ValueError("Production keys and raw identity/cache partitions must be encrypted")
     if actual != expected:
         raise ValueError("Product partition table changed; migration requires the preserved NVS/OTA/SPIFFS layout")
 
@@ -233,9 +275,9 @@ def copy_transmitter(manifest_path, destination):
     return {"manifest_sha256": sha256(manifest_path), "version": manifest["version"], "source": source}
 
 
-def flash_segments(product):
+def flash_segments(product, profile="development"):
     """Validate the model, partition map and every segment before any flash."""
-    directory = build_dir(product)
+    directory = build_dir(product, profile)
     flash = json.loads((directory / "flasher_args.json").read_text(encoding="utf-8"))
     if flash.get("flash_settings") != {"flash_mode": "dio", "flash_size": "16MB", "flash_freq": "80m"}:
         raise ValueError("Unexpected product flash settings")
@@ -252,19 +294,22 @@ def flash_segments(product):
     limits = {0: 0x8000, 0x8000: 0x1000, 0x19000: 0x2000, 0x20000: 0x300000, 0x620000: 0x1E0000}
     if any(path.stat().st_size > limits[address] for address, path in segments):
         raise ValueError("An artifact exceeds its reserved flash region")
-    validate_partition_table(by_offset[0x8000])
+    validate_partition_table(by_offset[0x8000], profile)
     if app_identity(by_offset[0x20000]) != (product, product_version(product)):
         raise ValueError("Application descriptor does not match package product/version")
     return sorted(segments)
 
 
-def verified_flash_build(product):
+def verified_flash_build(product, profile="development"):
     """Require a successful current build and immutable paired flash artifacts."""
-    directory = build_dir(product)
+    directory = build_dir(product, profile)
     metadata = json.loads((directory / "product-build.json").read_text(encoding="utf-8"))
     if (metadata["product_id"] != product or metadata["product_version"] != product_version(product)
             or metadata["idf_version"] != IDF_VERSION):
         raise ValueError("Build identity/toolchain changed; rebuild before flashing")
+    if metadata.get("security_profile", "development") != profile:
+        raise ValueError("Build security profile mismatch; rebuild")
+    production.validate_profile(profile, (directory / "sdkconfig").read_text(encoding="utf-8"))
     if (metadata["source"] != source_snapshot()
             or metadata["sdkconfig_sha256"] != sha256(directory / "sdkconfig")
             or metadata["dependencies_lock_sha256"] != sha256(ROOT / "dependencies.lock")):
@@ -272,7 +317,7 @@ def verified_flash_build(product):
     if (not metadata.get("flash_artifacts")
             or metadata.get("flasher_args_sha256") != sha256(directory / "flasher_args.json")):
         raise ValueError("Build lacks matching flash hashes; rebuild with the current script")
-    segments = flash_segments(product)
+    segments = flash_segments(product, profile)
     artifacts = [{"address": hex(address), "file": path.relative_to(directory).as_posix(),
                   "bytes": path.stat().st_size, "sha256": sha256(path)} for address, path in segments]
     if metadata["flash_artifacts"] != artifacts:
@@ -280,10 +325,15 @@ def verified_flash_build(product):
     return metadata, segments
 
 
-def package(product, transmitter_manifest=None):
+def package(product, transmitter_manifest=None, profile="development"):
+    if profile != "development":
+        raise ValueError("Security images are private manufacturing artifacts. Publish encrypted OTA with scripts/production.py release")
     idf_tool()
     directory = build_dir(product)
     metadata = json.loads((directory / "product-build.json").read_text(encoding="utf-8"))
+    if metadata.get("security_profile", "development") != "development":
+        raise ValueError("Production images cannot be exported by the public plaintext packager")
+    production.validate_profile("development", (directory / "sdkconfig").read_text(encoding="utf-8"))
     if not metadata.get("fresh_defaults"):
         raise ValueError("Release packages require build --fresh to regenerate sdkconfig from reviewed defaults")
     if metadata["product_id"] != product or metadata["product_version"] != product_version(product):
@@ -359,14 +409,40 @@ def package(product, transmitter_manifest=None):
     print(archive)
 
 
+def manufacturing_manifest(product, profile="development"):
+    metadata, segments = verified_flash_build(product, profile)
+    directory = build_dir(product, profile)
+    text = (directory / "sdkconfig").read_text(encoding="utf-8")
+    value = {"schema": 1, "role": "s3", "product_id": product, "project_name": product,
+             "profile": profile, "chip": "esp32s3", "min_revision": 0,
+             "version": metadata["product_version"], "source_commit": metadata["source"]["commit"],
+             "source_dirty": metadata["source"]["dirty"], "toolchain": "idf5.5.5",
+             "flash_size": 16 * 1024 * 1024, "partition_table_offset": 0x8000,
+             "bootloader_offset": 0, "app_offset": 0x20000,
+             "factory_id_offset": 0x800000, "factory_id_size": 0x10000,
+             "sdkconfig": "sdkconfig", "sdkconfig_sha256": sha256(directory / "sdkconfig"),
+             "security": production.validate_profile(profile, text), "keys_kept_external": True,
+             "artifacts": [{"offset": hex(offset), "path": path.relative_to(directory).as_posix(),
+                            "size": path.stat().st_size, "sha256": sha256(path)} for offset, path in segments]}
+    path = directory / "manufacturing-manifest.json"
+    write_json(path, value)
+    print(path)
+    return path
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
-    for command in ("build", "clean", "package", "stage-assets"):
+    for command in ("build", "clean", "package", "stage-assets", "manifest"):
         child = subparsers.add_parser(command)
         child.add_argument("product", choices=PRODUCTS)
+        if command != "stage-assets":
+            child.add_argument("--profile", choices=production.PROFILES, default="development")
         if command == "build":
             child.add_argument("--fresh", action="store_true", help="recreate sdkconfig and the product build directory")
+            child.add_argument("--signing-key", type=Path, help="external RSA-3072 private key; never packaged")
+            child.add_argument("--flash-encryption", choices=("off", "development", "release"))
+            child.add_argument("--secure-boot", choices=("off", "v2"))
         elif command == "package":
             child.add_argument("--transmitter-manifest", type=Path)
         elif command == "stage-assets":
@@ -374,11 +450,13 @@ def main():
     args = parser.parse_args()
     try:
         if args.command == "build":
-            build(args.product, args.fresh)
+            build(args.product, args.fresh, args.profile, args.signing_key, args.flash_encryption, args.secure_boot)
         elif args.command == "clean":
-            remove_generated(build_dir(args.product), ROOT / "build" / "products")
+            remove_generated(build_dir(args.product, args.profile), ROOT / "build" / "products")
         elif args.command == "package":
-            package(args.product, args.transmitter_manifest)
+            package(args.product, args.transmitter_manifest, args.profile)
+        elif args.command == "manifest":
+            manufacturing_manifest(args.product, args.profile)
         else:
             stage_assets(args.product, args.destination)
     except (ValueError, OSError, subprocess.CalledProcessError, KeyError) as error:

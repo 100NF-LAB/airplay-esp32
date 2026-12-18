@@ -82,6 +82,9 @@ if(CONFIG_PRODUCT_ANYPLAY_CUBE OR CONFIG_PRODUCT_DSPBOX_PRO)
 endif()
 if(CONFIG_PRODUCT_ANYPLAY_CUBE)
     list(APPEND SRC_FILES
+        "services/connect_crypto.c"
+        "services/connect_ota.c"
+        "services/connect_service.c"
         "products/anyplay_cube/button.c"
         "products/anyplay_cube/factory_reset.c"
         "products/anyplay_cube/button_config.c"
