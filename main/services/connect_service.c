@@ -505,7 +505,8 @@ esp_err_t connect_service_init(void) {
   for (unsigned i = 0; i < 16; ++i) sprintf(csrf + i * 2, "%02x", random[i]);
   identity_ok = connect_identity_init() == ESP_OK;
   char *saved = load_text("channel");
-  if (saved) strlcpy(channel, saved, sizeof(channel)); free(saved);
+  if (saved) strlcpy(channel, saved, sizeof(channel));
+  free(saved);
   saved = load_text("developer"); developer = saved && !strcmp(saved, "1"); free(saved);
   __atomic_store_n(&allowed, !required(), __ATOMIC_RELEASE);
   led_set_authorization_fault(required());
@@ -575,7 +576,12 @@ static esp_err_t action_handler(httpd_req_t *req) {
   job_t job = {.args = args};
   const char *last = strrchr(req->uri, '/');
   strlcpy(job.action, last ? last + 1 : "", sizeof(job.action));
-  if (xQueueSend(jobs, &job, 0) != pdTRUE) { cJSON_Delete(args); return httpd_resp_send_err(req, HTTPD_409_CONFLICT, "Busy"); }
+  if (xQueueSend(jobs, &job, 0) != pdTRUE) {
+    cJSON_Delete(args);
+    httpd_resp_set_status(req, "409 Conflict");
+    httpd_resp_set_type(req, "text/plain");
+    return httpd_resp_sendstr(req, "Busy");
+  }
   httpd_resp_set_status(req, "202 Accepted");
   return httpd_resp_sendstr(req, "{\"queued\":true}");
 }

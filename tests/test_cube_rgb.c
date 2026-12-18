@@ -59,6 +59,7 @@ typedef struct {
 static uint8_t s_brightness = 255, s_indicator_brightness = 38,
                s_runtime_limit = 100;
 static bool s_led_power_save, locked, block_lock;
+static bool s_authorization_fault;
 static unsigned s_user_lights_enabled = 1;
 #define __atomic_load_n(p, o)       (*(p))
 #define __atomic_fetch_xor(p, v, o) (*(p) ^= (v))

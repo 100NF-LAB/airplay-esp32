@@ -143,6 +143,7 @@ set( DEPS
     esp_http_server
     esp_http_client
     app_update
+    efuse
     json
     mbedtls
     esp_driver_ledc
