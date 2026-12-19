@@ -106,6 +106,14 @@ void ptp_clock_get_stats(ptp_stats_t *stats);
 void ptp_clock_set_master_clock_id(uint64_t clock_id);
 
 /**
+ * Select an AirPlay timeline. A group may send time through the RTSP peer
+ * with a different sourcePortIdentity. The anchor bounds the clock domain,
+ * never the precision offset. sender_ip is in network byte order, or zero.
+ */
+void ptp_clock_set_anchor(uint64_t clock_id, uint64_t network_time_ns,
+                          uint32_t sender_ip);
+
+/**
  * Read the current expected master clock_id (0 if none / filter cleared).
  */
 uint64_t ptp_clock_get_master_clock_id(void);

@@ -297,11 +297,11 @@ static void test_followup_source_identity(void) {
   uint8_t sync[PTP_HEADER_SIZE + PTP_TIMESTAMP_SIZE];
   uint8_t followup[sizeof(sync)];
   make_packet(sync, PTP_MSG_SYNC, MASTER_A, 1, 123, 0);
-  process_ptp_message(sync, sizeof(sync), true);
+  process_ptp_message(sync, sizeof(sync), true, 0);
   mock_now_ms += 100;
   make_packet(followup, PTP_MSG_FOLLOW_UP, MASTER_B, 1, 123,
               (uint64_t)get_local_time_ns() + TRUE_OFFSET);
-  process_ptp_message(followup, sizeof(followup), false);
+  process_ptp_message(followup, sizeof(followup), false, 0);
   CHECK(ptp.sample_count == samples && ptp.sample_clock_id == MASTER_B,
         "mismatched clock changed the accepted sample history");
   CHECK(ptp_clock_get_offset_ns() == before,
@@ -313,28 +313,28 @@ static void test_followup_source_identity(void) {
   /* A second port on the same clock is also a different source. Reject it,
    * and a wrong sequence, without consuming the pending valid SYNC. */
   make_packet(sync, PTP_MSG_SYNC, MASTER_B, 1, UINT16_MAX, 0);
-  process_ptp_message(sync, sizeof(sync), true);
+  process_ptp_message(sync, sizeof(sync), true, 0);
   uint64_t origin = (uint64_t)get_local_time_ns() + TRUE_OFFSET;
   mock_now_ms += 100;
   make_packet(followup, PTP_MSG_FOLLOW_UP, MASTER_B, 2, UINT16_MAX,
               (uint64_t)get_local_time_ns() + TRUE_OFFSET);
-  process_ptp_message(followup, sizeof(followup), false);
+  process_ptp_message(followup, sizeof(followup), false, 0);
   CHECK(ptp.sample_count == samples && ptp_clock_get_offset_ns() == before,
         "mismatched source port changed the offset");
   make_packet(followup, PTP_MSG_FOLLOW_UP, MASTER_B, 1, 0, origin);
-  process_ptp_message(followup, sizeof(followup), false);
+  process_ptp_message(followup, sizeof(followup), false, 0);
   CHECK(ptp.sample_count == samples, "wrong sequence accepted");
   make_packet(followup, PTP_MSG_FOLLOW_UP, MASTER_B, 1, UINT16_MAX, origin);
-  process_ptp_message(followup, sizeof(followup), false);
+  process_ptp_message(followup, sizeof(followup), false, 0);
   CHECK(ptp.sample_count == samples + 1, "matching FOLLOW_UP rejected");
 
   /* Sequence wrap is valid; a duplicate FOLLOW_UP is not another sample. */
   make_packet(sync, PTP_MSG_SYNC, MASTER_B, 1, 0, 0);
-  process_ptp_message(sync, sizeof(sync), true);
+  process_ptp_message(sync, sizeof(sync), true, 0);
   make_packet(followup, PTP_MSG_FOLLOW_UP, MASTER_B, 1, 0,
               (uint64_t)get_local_time_ns() + TRUE_OFFSET);
-  process_ptp_message(followup, sizeof(followup), false);
-  process_ptp_message(followup, sizeof(followup), false);
+  process_ptp_message(followup, sizeof(followup), false, 0);
+  process_ptp_message(followup, sizeof(followup), false, 0);
   CHECK(ptp.sample_count == samples + 2,
         "sequence wrap rejected or duplicate FOLLOW_UP counted");
 }
@@ -348,20 +348,20 @@ static void test_followup_invalidation(void) {
   uint8_t sync[PTP_HEADER_SIZE + PTP_TIMESTAMP_SIZE];
   uint8_t followup[sizeof(sync)];
   make_packet(sync, PTP_MSG_SYNC, MASTER_A, 1, 10, 0);
-  process_ptp_message(sync, sizeof(sync), true);
+  process_ptp_message(sync, sizeof(sync), true, 0);
   ptp_clock_clear();
   make_packet(followup, PTP_MSG_FOLLOW_UP, MASTER_A, 1, 10,
               (uint64_t)get_local_time_ns() + TRUE_OFFSET);
-  process_ptp_message(followup, sizeof(followup), false);
+  process_ptp_message(followup, sizeof(followup), false, 0);
   CHECK(ptp.sample_count == 0, "clear retained a pending SYNC");
 
   ptp_clock_set_master_clock_id(MASTER_A);
   settle(MASTER_A, TRUE_OFFSET, 40);
-  process_ptp_message(sync, sizeof(sync), true);
+  process_ptp_message(sync, sizeof(sync), true, 0);
   ptp_clock_set_master_clock_id(MASTER_B);
   make_packet(followup, PTP_MSG_FOLLOW_UP, MASTER_B, 1, 10,
               (uint64_t)get_local_time_ns() + TRUE_OFFSET);
-  process_ptp_message(followup, sizeof(followup), false);
+  process_ptp_message(followup, sizeof(followup), false, 0);
   CHECK(ptp.sample_count == 0, "master change retained a pending SYNC");
 }
 
@@ -382,11 +382,11 @@ static void test_followup_does_not_refresh_old_sample(void) {
     uint8_t sync[PTP_HEADER_SIZE + PTP_TIMESTAMP_SIZE];
     uint8_t followup[sizeof(sync)];
     make_packet(sync, PTP_MSG_SYNC, MASTER_A, 1, 10, 0);
-    process_ptp_message(sync, sizeof(sync), true);
+    process_ptp_message(sync, sizeof(sync), true, 0);
     uint64_t origin = (uint64_t)get_local_time_ns() + TRUE_OFFSET;
     mock_now_ms += delays[i];
     make_packet(followup, PTP_MSG_FOLLOW_UP, MASTER_A, 1, 10, origin);
-    process_ptp_message(followup, sizeof(followup), false);
+    process_ptp_message(followup, sizeof(followup), false, 0);
     if (delays[i] > LOCK_TIMEOUT_MS) {
       CHECK(!ptp_clock_is_locked(), "late FOLLOW_UP revived an expired lock");
     }
@@ -405,7 +405,7 @@ static void foreign_packet_during_master_log(void) {
   make_packet(packet, PTP_MSG_SYNC, MASTER_A, 1, 50,
               (uint64_t)get_local_time_ns() + TRUE_OFFSET + 100 * MS);
   packet[6] = 0; // one-step sample
-  process_ptp_message(packet, sizeof(packet), true);
+  process_ptp_message(packet, sizeof(packet), true, 0);
 }
 
 static void test_master_selection_log_yield(void) {
@@ -436,9 +436,9 @@ static void *packet_worker(void *unused) {
     if (i % 3 == 0) {
       sync[6] = 0;
     }
-    process_ptp_message(sync, sizeof(sync), true);
+    process_ptp_message(sync, sizeof(sync), true, 0);
     make_packet(followup, PTP_MSG_FOLLOW_UP, master, 1, i, origin);
-    process_ptp_message(followup, sizeof(followup), false);
+    process_ptp_message(followup, sizeof(followup), false, 0);
   }
   return NULL;
 }
@@ -532,7 +532,7 @@ static void test_session_handover(void) {
   for (int i = 0; i < 8; i++) {
     followup[20 + i] = (uint8_t)(MASTER_B >> (56 - 8 * i));
   }
-  process_ptp_message(followup, sizeof(followup), false);
+  process_ptp_message(followup, sizeof(followup), false, 0);
   CHECK(ptp.rejected_master_count == rejected + 1,
         "other master's FOLLOW_UP let in between sessions");
   CHECK(ptp.sample_clock_id == MASTER_A,
@@ -542,7 +542,63 @@ static void test_session_handover(void) {
   CHECK(ptp_clock_is_locked(), "other master between sessions: lock dropped");
 }
 
+static void group_sample(uint64_t source, uint32_t address, int64_t offset) {
+  uint8_t packet[PTP_HEADER_SIZE + PTP_TIMESTAMP_SIZE];
+  mock_now_ms += SYNC_INTERVAL;
+  make_packet(packet, PTP_MSG_SYNC, source, 1, 42, 0);
+  process_ptp_message(packet, sizeof(packet), true, address);
+  make_packet(packet, PTP_MSG_FOLLOW_UP, source, 1, 42,
+              get_local_time_ns() + offset);
+  process_ptp_message(packet, sizeof(packet), false, address);
+}
+
+static void test_group_clock_handover(void) {
+  printf("group join and next-track anchor\n");
+  reset();
+  const uint32_t phone = 1;
+  const int64_t solo = 681831424193348LL;
+  const int64_t group = 861378278000000LL;
+  ptp_clock_set_anchor(MASTER_A, get_local_time_ns() + solo - 77 * MS, phone);
+  settle(MASTER_A, solo, 40);
+  CHECK(ptp_clock_is_locked(), "solo playback never locked");
+  const int64_t before = ptp_clock_get_offset_ns();
+
+  // The phone has switched domains, but the current song still has its
+  // original anchor. Do not turn the change into hours of silence.
+  for (int i = 0; i < 48; i++) {
+    group_sample(MASTER_A, phone, group);
+  }
+  CHECK(!ptp_clock_is_locked(), "foreign timeline refreshed the old lock");
+  CHECK(ptp_clock_get_offset_ns() == before, "old playout clock jumped");
+
+  ptp_clock_end_session();
+  ptp_clock_set_anchor(MASTER_B, get_local_time_ns() + group, phone);
+  for (int i = 0; i < 8; i++) {
+    group_sample(MASTER_A, phone + 1, group);
+    group_sample(MASTER_A, phone, solo);
+  }
+  CHECK(ptp.sample_count == 0, "accepted a foreign source or stale timeline");
+  for (int i = 0; i < 8; i++) {
+    group_sample(MASTER_A, phone, group);
+  }
+  CHECK(ptp_clock_is_locked() && ptp_clock_get_offset_ns() == group,
+        "next track did not lock to the relayed group timeline");
+  CHECK(ptp_clock_get_master_clock_id() == MASTER_B, "lost group identity");
+
+  ptp_clock_end_session();
+  ptp_clock_set_anchor(MASTER_B, get_local_time_ns() + group, phone);
+  CHECK(ptp_clock_is_locked(), "lost a fresh relay at the next track");
+  ptp_clock_set_anchor(MASTER_A, get_local_time_ns() + solo, phone);
+  CHECK(!ptp_clock_is_locked(), "group offset leaked into solo playback");
+  for (int i = 0; i < 8; i++) {
+    group_sample(MASTER_A, phone, solo);
+  }
+  CHECK(ptp_clock_is_locked() && ptp_clock_get_offset_ns() == solo,
+        "could not return to the solo timeline");
+}
+
 int main(void) {
+  test_group_clock_handover();
   test_delayed_first_sample();
   test_delay_burst_ignored();
   test_backward_step_followed();

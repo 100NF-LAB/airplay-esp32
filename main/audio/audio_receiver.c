@@ -202,10 +202,7 @@ static void audio_receiver_reset_engine_v2(void) {
 // anchor itself, not by whichever clock happens to be locked: a PTP lock left
 // over from a previous session (or kept alive by another sender on the
 // network) would otherwise map an AirPlay 1 anchor into the PTP timeline, and
-// vice versa, putting every block decades from its real playout time.  Like
-// compute_early_us() in audio_timing.c this must be re-read on every render:
-// before a lock the offset is 0, and freezing that value places the anchor
-// days from local time and wraps the int32 RTP delta.
+// vice versa, putting every block decades from its real playout time.
 static int64_t audio_receiver_network_offset_ns(bool *locked) {
   const bool have_lock = receiver.engine_v2_anchor_uses_ptp
                              ? ptp_clock_is_locked()
@@ -213,11 +210,13 @@ static int64_t audio_receiver_network_offset_ns(bool *locked) {
   if (locked) {
     *locked = have_lock;
   }
-  if (!have_lock) {
-    return 0;
+  // Only arm a new anchor on lock. For an existing PTP map, keep coasting
+  // on the last offset while the group changes clocks. Substituting zero
+  // would turn the master's uptime into a huge skip or silence request.
+  if (receiver.engine_v2_anchor_uses_ptp) {
+    return ptp_clock_get_offset_ns();
   }
-  return receiver.engine_v2_anchor_uses_ptp ? ptp_clock_get_offset_ns()
-                                            : ntp_clock_get_offset_ns();
+  return have_lock ? ntp_clock_get_offset_ns() : 0;
 }
 
 // Publish the pending anchor once a network clock is usable.  Before the first
@@ -532,7 +531,8 @@ void audio_receiver_set_anchor_time(uint64_t clock_id, uint64_t network_time_ns,
   // clock_id == 0 happens on the AirPlay 1 NTP path; in that case leave
   // the filter as-is (set or cleared by a prior 0xD7 anchor / TEARDOWN).
   if (clock_id != 0) {
-    ptp_clock_set_master_clock_id(clock_id);
+    ptp_clock_set_anchor(clock_id, network_time_ns,
+                         receiver.client_control_addr.sin_addr.s_addr);
   }
 
   audio_timing_set_anchor(&receiver.timing, &receiver.stream->format, clock_id,
@@ -541,10 +541,7 @@ void audio_receiver_set_anchor_time(uint64_t clock_id, uint64_t network_time_ns,
   if (engine_v2_active()) {
     // Keep the clock map in the sender's clock domain and let
     // audio_receiver_read() convert local time into it with the live offset,
-    // exactly as audio_timing.c's compute_early_us() re-reads the offset on
-    // every frame.  Baking the offset into the anchor here instead strands the
-    // stream whenever the anchor lands before a lock: SETPEERS zeroes the
-    // offset, so the anchor would sit days in the future and never be reached.
+    // even when the anchor arrives before the matching PTP samples.
     receiver.engine_v2_anchor_rtp = rtp_time;
     receiver.engine_v2_anchor_network_ns = network_time_ns;
     // A timeline ID is only present on the AirPlay 2 (PTP) anchors; the

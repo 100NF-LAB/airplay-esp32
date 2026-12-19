@@ -76,6 +76,10 @@ static const char *TAG = "ptp_clock";
 // A sample newer than this means the master is still sending, so the next
 // session can carry on with the lock rather than spend ~0.75 s re-acquiring it.
 #define SESSION_KEEP_MS 2000
+// An AirPlay anchor can lead or trail reception by seconds. These bounds
+// distinguish clock domains only. SYNC/FOLLOW_UP still supply all timing.
+#define ANCHOR_WINDOW_NS 10000000000LL
+#define RELAY_WINDOW_NS  2000000000LL
 // A run of samples far below the estimate is either congestion holding SYNCs
 // up or the master's clock moving back: an iPhone's stops while it sleeps, so
 // its offset falls by the time it slept, 0.5 s to minutes on the board.
@@ -107,6 +111,8 @@ static struct {
 
   // Master clock filter (0 = accept any master)
   uint64_t expected_clock_id;
+  int64_t anchor_offset_ns;
+  uint64_t relay_clock_id;
   // Master behind the samples since the last reset (0 = none yet,
   // PTP_CLOCK_ID_MIXED = more than one).
   uint64_t sample_clock_id;
@@ -121,6 +127,8 @@ static struct {
   uint32_t previous_offset_time_ms; // 0 = no previous sample yet
   uint32_t mastership_start_ms;     // when continuous tracking began
   uint32_t last_sync_received_ms;
+  uint32_t sender_ip;
+  uint32_t last_sync_ip;
 
   // Statistics
   uint32_t sync_count;
@@ -137,6 +145,8 @@ static struct {
 
   // Synchronization state
   bool locked;
+  bool have_anchor;
+  bool domain_change_logged;
   bool awaiting_followup;
   // The session that named expected_clock_id has ended. The filter stays on,
   // so no other master's samples reach the kept lock, but the next session's
@@ -154,6 +164,8 @@ static portMUX_TYPE ptp_state_mux = portMUX_INITIALIZER_UNLOCKED;
 typedef struct {
   bool stepped;
   bool locked;
+  bool domain_change;
+  uint64_t relay_id;
   int64_t fall_ns;
   int64_t offset_ns;
   int64_t deviation_ns;
@@ -163,6 +175,13 @@ typedef struct {
 } ptp_update_log_t;
 
 static void log_offset_update(const ptp_update_log_t *log) {
+  if (log->domain_change) {
+    ESP_LOGI(TAG, "PTP timeline changed, holding last offset until new anchor");
+  }
+  if (log->relay_id) {
+    ESP_LOGI(TAG, "Group clock relayed by %016llx",
+             (unsigned long long)log->relay_id);
+  }
   if (log->stepped) {
     ESP_LOGI(TAG, "offset fell by %lld ms and stayed there, following it",
              (long long)(log->fall_ns / 1000000));
@@ -207,6 +226,13 @@ static inline int64_t get_local_time_ns(void) {
   return (int64_t)esp_timer_get_time() * 1000LL;
 }
 
+static bool offset_matches_anchor(int64_t offset_ns, uint64_t window_ns) {
+  const uint64_t difference =
+      (uint64_t)offset_ns - (uint64_t)ptp.anchor_offset_ns;
+  return !ptp.have_anchor || difference <= window_ns ||
+         (0ULL - difference) <= window_ns;
+}
+
 // Update offset with new sample using asymmetric smoothing (nqptp-style).
 //
 // The key insight from nqptp: since we are a passive PTP listener (no
@@ -221,6 +247,24 @@ static inline int64_t get_local_time_ns(void) {
 // Caller holds ptp_state_mux; deferred log data is emitted after release.
 static void update_offset(int64_t new_offset_ns, uint64_t src_clock_id,
                           uint32_t sync_received_ms, ptp_update_log_t *log) {
+  // When a speaker joins, the sender can start relaying the group's time
+  // under its existing sourcePortIdentity before sending a new RTP anchor.
+  // Never apply that step to audio mapped in the previous clock domain.
+  const bool relay =
+      ptp.expected_clock_id != 0 && src_clock_id != ptp.expected_clock_id;
+  if (!offset_matches_anchor(new_offset_ns,
+                             relay ? RELAY_WINDOW_NS : ANCHOR_WINDOW_NS)) {
+    log->domain_change = !ptp.domain_change_logged;
+    ptp.domain_change_logged = true;
+    return;
+  }
+  if (relay) {
+    if (ptp.relay_clock_id == 0) {
+      ptp.relay_clock_id = src_clock_id;
+      log->relay_id = src_clock_id;
+    }
+    src_clock_id = ptp.expected_clock_id;
+  }
   uint32_t now_ms = xTaskGetTickCount() * portTICK_PERIOD_MS;
   // A delayed FOLLOW_UP still describes the earlier SYNC. Its arrival must
   // not extend the sample's freshness or revive an expired clock lock.
@@ -427,7 +471,7 @@ static void process_followup(const uint8_t *data, size_t len, uint16_t seq,
 
 // Process received PTP message
 static void process_ptp_message(const uint8_t *data, size_t len,
-                                bool is_event_port) {
+                                bool is_event_port, uint32_t source_ip) {
   if (len < PTP_HEADER_SIZE) {
     return;
   }
@@ -443,7 +487,12 @@ static void process_ptp_message(const uint8_t *data, size_t len,
   if (ptp.expected_clock_id != 0 &&
       (msg_type == PTP_MSG_SYNC || msg_type == PTP_MSG_FOLLOW_UP)) {
     uint64_t src_clock_id = parse_ptp_clock_id(data);
-    if (src_clock_id != ptp.expected_clock_id) {
+    // A phone can remain the PTP packet source while the AirPlay timeline
+    // names another speaker. Only the session peer may relay that timeline.
+    const bool from_peer =
+        ptp.sender_ip != 0 && source_ip == ptp.sender_ip && src_clock_id != 0 &&
+        (ptp.relay_clock_id == 0 || ptp.relay_clock_id == src_clock_id);
+    if (src_clock_id != ptp.expected_clock_id && !from_peer) {
       ptp.rejected_master_count++;
       portEXIT_CRITICAL(&ptp_state_mux);
       return;
@@ -453,12 +502,13 @@ static void process_ptp_message(const uint8_t *data, size_t len,
   switch (msg_type) {
   case PTP_MSG_SYNC:
     if (is_event_port) {
+      ptp.last_sync_ip = source_ip;
       process_sync(data, len, seq, &log);
     }
     break;
 
   case PTP_MSG_FOLLOW_UP:
-    if (!is_event_port) {
+    if (!is_event_port && source_ip == ptp.last_sync_ip) {
       process_followup(data, len, seq, &log);
     }
     break;
@@ -518,10 +568,20 @@ static int create_ptp_socket(uint16_t port) {
   return sock;
 }
 
+static void receive_ptp_message(int fd, bool is_event_port) {
+  uint8_t buffer[256];
+  struct sockaddr_in source = {0};
+  socklen_t size = sizeof(source);
+  ssize_t len = recvfrom(fd, buffer, sizeof(buffer), 0,
+                         (struct sockaddr *)&source, &size);
+  if (len > 0) {
+    process_ptp_message(buffer, (size_t)len, is_event_port,
+                        source.sin_addr.s_addr);
+  }
+}
+
 // PTP task - listens for messages on both ports
 static void ptp_task(void *pvParameters) {
-  uint8_t buffer[256];
-
   while (ptp.running) {
     fd_set read_fds;
     FD_ZERO(&read_fds);
@@ -563,18 +623,12 @@ static void ptp_task(void *pvParameters) {
     } else {
       // Check event port (SYNC messages)
       if (ptp.event_socket >= 0 && FD_ISSET(ptp.event_socket, &read_fds)) {
-        ssize_t len = recv(ptp.event_socket, buffer, sizeof(buffer), 0);
-        if (len > 0) {
-          process_ptp_message(buffer, (size_t)len, true);
-        }
+        receive_ptp_message(ptp.event_socket, true);
       }
 
       // Check general port (FOLLOW_UP messages)
       if (ptp.general_socket >= 0 && FD_ISSET(ptp.general_socket, &read_fds)) {
-        ssize_t len = recv(ptp.general_socket, buffer, sizeof(buffer), 0);
-        if (len > 0) {
-          process_ptp_message(buffer, (size_t)len, false);
-        }
+        receive_ptp_message(ptp.general_socket, false);
       }
     }
   }
@@ -684,6 +738,10 @@ static void clear_clock_state(void) {
   // Drop the master filter so the next session can lock to whatever master
   // its anchor packet names (which may differ from the previous session).
   ptp.expected_clock_id = 0;
+  ptp.have_anchor = false;
+  ptp.sender_ip = 0;
+  ptp.relay_clock_id = 0;
+  ptp.domain_change_logged = false;
   ptp.session_ended = false;
   ptp.sample_clock_id = 0;
   ptp.consecutive_outliers = 0;
@@ -777,8 +835,22 @@ int64_t ptp_clock_get_offset_ns(void) {
 }
 
 void ptp_clock_set_master_clock_id(uint64_t clock_id) {
+  ptp_clock_set_anchor(clock_id, 0, 0);
+}
+
+void ptp_clock_set_anchor(uint64_t clock_id, uint64_t network_time_ns,
+                          uint32_t sender_ip) {
   portENTER_CRITICAL(&ptp_state_mux);
-  if (clock_id == ptp.expected_clock_id && !ptp.session_ended) {
+  ptp.have_anchor =
+      clock_id != 0 && network_time_ns != 0 && network_time_ns <= INT64_MAX;
+  ptp.anchor_offset_ns =
+      ptp.have_anchor ? (int64_t)network_time_ns - get_local_time_ns() : 0;
+  const bool same_peer = ptp.sender_ip == sender_ip;
+  ptp.sender_ip = ptp.have_anchor ? sender_ip : 0;
+  const bool aligned =
+      offset_matches_anchor(ptp.filtered_offset_ns, ANCHOR_WINDOW_NS);
+  if (clock_id == ptp.expected_clock_id && !ptp.session_ended && same_peer &&
+      (ptp.sample_count == 0 || aligned)) {
     portEXIT_CRITICAL(&ptp_state_mux);
     return;
   }
@@ -787,8 +859,8 @@ void ptp_clock_set_master_clock_id(uint64_t clock_id) {
   // A session naming the master every current sample came from -- the next
   // track from the same phone -- keeps the lock. Re-acquiring it takes
   // ~0.75 s, and a start waiting on it joins the track that far in.
-  bool keep =
-      clock_id != 0 && ptp.sample_clock_id == clock_id && samples_current();
+  bool keep = clock_id != 0 && ptp.sample_clock_id == clock_id && aligned &&
+              (ptp.relay_clock_id == 0 || same_peer) && samples_current();
   ptp.expected_clock_id = clock_id;
   if (!keep) {
     // Drop accumulated samples / lock state: they may describe another master.
@@ -800,6 +872,8 @@ void ptp_clock_set_master_clock_id(uint64_t clock_id) {
     ptp.previous_offset = 0;
     ptp.previous_offset_time_ms = 0;
     ptp.awaiting_followup = false;
+    ptp.relay_clock_id = 0;
+    ptp.domain_change_logged = false;
     ptp.sample_clock_id = 0;
     ptp.consecutive_outliers = 0;
   }
